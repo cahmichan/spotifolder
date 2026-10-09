@@ -40,6 +40,12 @@ export function RadioView(props: { search: () => void }) {
         <button onClick={props.search}>Search for a seed</button>
         <button disabled={radioStatus().state==="idle"} onClick={()=>void S.guarded(async()=>{await S.rpc("radio_stop");setRadioStatus(await S.rpc<Status>("radio_snapshot"));})}>Stop radio</button>
       </div>
+      <Show when={radioStatus().state!=="idle" && S.playbackMode().mode==="local" && S.queue().current?.radio_session_id!=null && S.queue().current?.radio_session_id===radioStatus().session}>
+        <div class="radio-actions" aria-label="Steer this station">
+          <button onClick={()=>void S.guarded(async()=>{await S.rpc("radio_steer",{action:"more"});S.setQueueNotice("Steering toward this song");})}>More like this</button>
+          <button onClick={()=>void S.guarded(async()=>{const artist=S.queue().current?.track.artists.split(", ")[0];await S.rpc("radio_steer",{action:"ban"});S.setQueueNotice(`No more ${artist} on this station`);})}>Not this artist</button>
+        </div>
+      </Show>
       <label class="radio-slider">Familiar <input aria-label="Radio adventurousness" type="range" min="0" max="1" step="0.25" value={radioStatus().adventurousness} onInput={e=>preferences(Number(e.currentTarget.value))}/> Adventurous</label>
       <div class="radio-toggles">
         <label><input type="checkbox" checked={radioStatus().avoid_recent} onChange={e=>preferences(undefined,e.currentTarget.checked)}/> Avoid recently played</label>

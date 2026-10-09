@@ -165,8 +165,24 @@ impl Queue {
         self.tag_radio_after(id, 0);
     }
     pub fn start_radio(&mut self, seed: Option<Track>, tracks: Vec<Track>, id: i64) {
+        let shuffle = self.shuffle;
+        self.shuffle = false;
         self.replace(seed.into_iter().chain(tracks).collect());
+        self.shuffle = shuffle;
         self.mark_radio(id);
+    }
+    pub fn drop_radio_after(&mut self, keep: usize, matches: impl Fn(&Track) -> bool) {
+        let drop: std::collections::HashSet<_> = self
+            .upcoming
+            .iter()
+            .filter(|e| e.radio_session_id.is_some() && !e.queued)
+            .skip(keep)
+            .filter(|e| matches(&e.track))
+            .map(|e| e.key)
+            .collect();
+        for key in drop {
+            self.remove(key);
+        }
     }
     pub fn append_radio(&mut self, tracks: Vec<Track>, id: i64) {
         let key = self.next_key;
@@ -462,6 +478,26 @@ mod tests {
         assert_eq!(current.radio_session_id, Some(3));
         assert_eq!(q.upcoming.len(), 5);
         assert!(q.upcoming.iter().all(|e| e.radio_session_id == Some(3)));
+        assert_eq!(
+            q.upcoming
+                .iter()
+                .map(|e| e.track.id.clone())
+                .collect::<Vec<_>>(),
+            (1..6).map(|i| format!("{i:022}")).collect::<Vec<_>>()
+        );
+        assert!(q.shuffle);
+        q.enqueue(vec![Track {
+            id: "mine".into(),
+            ..Default::default()
+        }]);
+        q.drop_radio_after(2, |_| true);
+        assert_eq!(
+            q.upcoming
+                .iter()
+                .map(|e| e.track.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mine", &format!("{:022}", 1), &format!("{:022}", 2)]
+        );
         assert_eq!(q.source.as_deref(), Some("radio"));
         let mut artist = Queue::default();
         artist.start_radio(None, tracks(3), 4);

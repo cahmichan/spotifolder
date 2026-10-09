@@ -39,6 +39,8 @@ async fn run() -> Result<(), String> {
                 seen: &empty,
                 recent: &[],
                 session: None,
+                steer: &[],
+                banned: &empty,
             },
         )
         .await?;

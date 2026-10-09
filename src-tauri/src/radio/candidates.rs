@@ -41,6 +41,9 @@ fn tracks(value: &Value, artist: Option<&str>, similarity: f64) -> Vec<Candidate
         })
         .collect()
 }
+pub fn top_tracks_of(value: &Value, artist: &str) -> Vec<Candidate> {
+    tracks(value, Some(artist), 0.8)
+}
 pub async fn generate(
     provider: &mut impl SimilarityProvider,
     artist: &str,

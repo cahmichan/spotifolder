@@ -1,10 +1,10 @@
 use super::{
     duplicate_keys, generate, normalize::normalize, resolve_with_artist, station_with_context,
-    Candidate, Resolved,
+    top_tracks_of, Candidate, Resolved,
 };
 use crate::{
     db::Db,
-    lastfm::LastFm,
+    lastfm::{LastFm, SimilarityProvider},
     queue::Track,
     spotify::{Method, Priority, Scheduler},
 };
@@ -56,6 +56,8 @@ pub struct Session {
     pub building: bool,
     pub retries: u8,
     pub retry_at: Option<std::time::Instant>,
+    pub steer: Vec<(String, String)>,
+    pub banned: HashSet<String>,
 }
 impl Session {
     pub fn stop(&mut self) {
@@ -120,11 +122,47 @@ pub async fn seed(api: &Scheduler, kind: &str, id: &str) -> Result<Seed, String>
 }
 pub fn completed_seeds(db: &Db, session: Option<i64>) -> Result<Vec<(String, String)>, String> {
     if let Some(id) = session {
-        db.read(|c|{let mut st=c.prepare("SELECT COALESCE(a.name,t.artists_display),t.name FROM play_event e JOIN track t ON t.id=e.track_id LEFT JOIN artist a ON a.id=t.primary_artist_id WHERE radio_session_id=? AND end_reason='completed' AND NOT EXISTS(SELECT 1 FROM play_event later WHERE later.radio_session_id=e.radio_session_id AND later.track_id=e.track_id AND later.id>e.id AND later.end_reason='skipped' AND later.played_ms<30000) ORDER BY e.id DESC LIMIT 3")?;let rows=st.query_map([id],|r|Ok((r.get(0)?,r.get(1)?)))?;rows.collect::<rusqlite::Result<_>>()})
+        db.read(|c|{let mut st=c.prepare("SELECT COALESCE(a.name,t.artists_display),t.name FROM play_event e JOIN track t ON t.id=e.track_id LEFT JOIN artist a ON a.id=t.primary_artist_id WHERE radio_session_id=? AND end_reason='completed' AND NOT EXISTS(SELECT 1 FROM play_event later WHERE later.radio_session_id=e.radio_session_id AND later.track_id=e.track_id AND later.id>e.id AND later.end_reason='skipped' AND later.played_ms<30000) ORDER BY EXISTS(SELECT 1 FROM library_item l WHERE l.kind='track' AND l.id=e.track_id) DESC,e.id DESC LIMIT 3")?;let rows=st.query_map([id],|r|Ok((r.get(0)?,r.get(1)?)))?;rows.collect::<rusqlite::Result<_>>()})
     } else {
         Ok(vec![])
     }
 }
+pub fn session_skips(db: &Db, session: Option<i64>) -> Result<HashMap<String, u32>, String> {
+    let Some(id) = session else {
+        return Ok(HashMap::new());
+    };
+    let rows: Vec<(String, u32)> = db.read(|c| {
+        let mut st = c.prepare("SELECT COALESCE(a.name,t.artists_display),COUNT(*) FROM play_event e JOIN track t ON t.id=e.track_id LEFT JOIN artist a ON a.id=t.primary_artist_id WHERE e.radio_session_id=? AND e.end_reason='skipped' AND e.played_ms<30000 GROUP BY 1")?;
+        let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()
+    })?;
+    let mut skips = HashMap::new();
+    for (artist, n) in rows {
+        let primary = artist.split(", ").next().unwrap_or(&artist).to_string();
+        *skips.entry(normalize(&primary)).or_default() += n;
+    }
+    Ok(skips)
+}
+pub fn banned(set: &HashSet<String>, artist: &str, artist_id: Option<&str>) -> bool {
+    set.contains(&normalize(artist))
+        || artist_id.is_some_and(|id| set.contains(&format!("id:{id}")))
+}
+pub async fn artist_opener(
+    provider: &mut LastFm,
+    api: &Scheduler,
+    seed: &Seed,
+) -> Option<Resolved> {
+    let top = provider.top_tracks(&seed.artist).await.ok()?;
+    for c in top_tracks_of(&top, &seed.artist).into_iter().take(3) {
+        if let Ok(Some(t)) = resolve_with_artist(provider, api, &c, Some(&seed.artist_id)).await {
+            if t.track.is_some() {
+                return Some(t);
+            }
+        }
+    }
+    None
+}
+const MIN_BATCH: usize = 5;
 pub struct Batch {
     pub tracks: Vec<Track>,
     pub resolved: Vec<Resolved>,
@@ -150,6 +188,7 @@ pub fn diverse_top(pool: Vec<Candidate>, seed: &str, track_seed: bool) -> Vec<Ca
         .take(30)
         .collect()
 }
+#[derive(Clone, Copy)]
 pub struct BuildInput<'a> {
     pub seed: &'a Seed,
     pub adventurousness: f64,
@@ -158,8 +197,38 @@ pub struct BuildInput<'a> {
     pub seen: &'a HashSet<String>,
     pub recent: &'a [Resolved],
     pub session: Option<i64>,
+    pub steer: &'a [(String, String)],
+    pub banned: &'a HashSet<String>,
 }
 pub async fn build(
+    provider: &mut LastFm,
+    api: &Scheduler,
+    db: &Db,
+    input: BuildInput<'_>,
+) -> Result<Batch, String> {
+    let first = build_once(provider, api, db, input).await;
+    let thin = match &first {
+        Ok(b) => b.tracks.len() < 15,
+        Err(e) => e.starts_with("Not enough"),
+    };
+    if !thin || input.adventurousness >= 1. {
+        return first;
+    }
+    let wider = BuildInput {
+        adventurousness: (input.adventurousness + 0.25).min(1.),
+        ..input
+    };
+    match (first, build_once(provider, api, db, wider).await) {
+        (Ok(a), Ok(b)) => Ok(if b.tracks.len() > a.tracks.len() {
+            b
+        } else {
+            a
+        }),
+        (Ok(a), Err(_)) => Ok(a),
+        (Err(_), second) => second,
+    }
+}
+async fn build_once(
     provider: &mut LastFm,
     api: &Scheduler,
     db: &Db,
@@ -173,6 +242,8 @@ pub async fn build(
         seen,
         recent,
         session,
+        steer,
+        banned: ban,
     } = input;
     let started = std::time::Instant::now();
     let calls = api.lane_calls(Priority::Radio);
@@ -186,7 +257,13 @@ pub async fn build(
         .load(std::sync::atomic::Ordering::Relaxed);
     let mut rng = rand::rngs::StdRng::seed_from_u64(rand::random());
     let mut pool = generate(provider, &seed.artist, seed.title.as_deref(), a, &mut rng).await?;
-    let completed = completed_seeds(db, session)?;
+    let completed: Vec<_> = steer
+        .iter()
+        .cloned()
+        .chain(completed_seeds(db, session)?)
+        .take(3)
+        .collect();
+    let skips = session_skips(db, session)?;
     let mut anchor = HashSet::new();
     let mut evolved = HashSet::new();
     if !completed.is_empty() {
@@ -256,6 +333,8 @@ pub async fn build(
         .collect();
     pool.retain(|c| {
         (allow_seed_artist || normalize(&c.artist) != normalize(&seed.artist))
+            && !banned(ban, &c.artist, None)
+            && skips.get(&normalize(&c.artist)).copied().unwrap_or(0) < 2
             && !excluded.contains(&format!("{}|{}", normalize(&c.artist), normalize(&c.title)))
     });
     for c in &mut pool {
@@ -266,7 +345,8 @@ pub async fn build(
         };
         let k = known.contains(&normalize(&c.artist));
         let u = !played.contains(&format!("{}|{}", normalize(&c.artist), normalize(&c.title)));
-        c.score = super::score::v1_score(c.similarity, pop, k, u, a);
+        c.score = super::score::v1_score(c.similarity, pop, k, u, a)
+            * 0.5f64.powi(skips.get(&normalize(&c.artist)).copied().unwrap_or(0) as i32);
     }
     pool.sort_by(|a, b| {
         b.score
@@ -314,6 +394,14 @@ pub async fn build(
     };
     let attempted = pool.len();
     let mut resolved = vec![];
+    let mut local = HashMap::<String, Vec<&str>>::new();
+    for s in &signals {
+        local
+            .entry(format!("{}|{}", normalize(&s.2), normalize(&s.1)))
+            .or_default()
+            .push(s.0.as_str());
+    }
+    let mut local_resolved = 0;
     let recent_ids: HashSet<_> = signals
         .iter()
         .filter(|s| s.6)
@@ -334,19 +422,48 @@ pub async fn build(
         } else {
             None
         };
-        if let Some(t) = resolve_with_artist(
-            provider,
-            api,
-            c,
-            if normalize(&c.artist) == normalize(&seed.artist) {
-                Some(&seed.artist_id)
-            } else {
-                local_identity
-            },
-        )
-        .await?
+        let cached = match local
+            .get(&format!("{}|{}", normalize(&c.artist), normalize(&c.title)))
+            .filter(|ids| ids.len() == 1)
         {
+            Some(ids) => db.track(ids[0])?.map(|t| Resolved {
+                id: t.id.clone(),
+                uri: t.uri(),
+                artist_id: t.artist_id.clone(),
+                artist: c.artist.clone(),
+                title: t.name.clone(),
+                album_id: t.album_id.clone().unwrap_or_else(|| t.id.clone()),
+                isrc: t.isrc.clone(),
+                confidence: 1.,
+                score: c.score,
+                track: Some(t),
+            }),
+            None => None,
+        };
+        let found = if cached.is_some() {
+            local_resolved += 1;
+            cached
+        } else {
+            match resolve_with_artist(
+                provider,
+                api,
+                c,
+                if normalize(&c.artist) == normalize(&seed.artist) {
+                    Some(&seed.artist_id)
+                } else {
+                    local_identity
+                },
+            )
+            .await
+            {
+                Ok(found) => found,
+                Err(e) if e.contains("retry in") => None,
+                Err(e) => return Err(e),
+            }
+        };
+        if let Some(t) = found {
             if t.id != seed.id
+                && !banned(ban, &t.artist, Some(&t.artist_id))
                 && (!avoid_recent || !recent_ids.contains(&t.id))
                 && !duplicate_keys(&t).iter().any(|k| seen.contains(k))
                 && t.track.is_some()
@@ -407,12 +524,12 @@ pub async fn build(
         first.extend(second);
         first
     };
-    if output.len() < 15 {
+    if output.len() < MIN_BATCH {
         return Err(
             "Not enough data for this seed. Try another seed or play the artist's albums.".into(),
         );
     }
-    let metrics = serde_json::json!({"attempted":attempted,"exact_resolved":exact,"exact_ratio":exact as f64/attempted.max(1) as f64,"size":output.len(),"spotify_calls":api.lane_calls(Priority::Radio)-calls,"lastfm_calls":provider.network_calls-lf,"similarity_cache_hits":provider.cache_hits-hits,"similarity_cache_hit_rate":(provider.cache_hits-hits) as f64/((provider.cache_hits-hits)+(provider.network_calls-lf)).max(1) as f64,"resolution_cache_hits":provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed)-rh,"resolution_cache_reads":provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed)-rr,"resolution_cache_hit_rate":(provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed)-rh) as f64/(provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed)-rr).max(1) as f64,"elapsed_ms":started.elapsed().as_millis(),"completed_seeds":completed.len()});
+    let metrics = serde_json::json!({"attempted":attempted,"exact_resolved":exact,"exact_ratio":exact as f64/attempted.max(1) as f64,"size":output.len(),"spotify_calls":api.lane_calls(Priority::Radio)-calls,"lastfm_calls":provider.network_calls-lf,"similarity_cache_hits":provider.cache_hits-hits,"similarity_cache_hit_rate":(provider.cache_hits-hits) as f64/((provider.cache_hits-hits)+(provider.network_calls-lf)).max(1) as f64,"resolution_cache_hits":provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed)-rh,"resolution_cache_reads":provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed)-rr,"resolution_cache_hit_rate":(provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed)-rh) as f64/(provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed)-rr).max(1) as f64,"elapsed_ms":started.elapsed().as_millis(),"completed_seeds":completed.len(),"local_resolved":local_resolved});
     Ok(Batch {
         tracks: output.iter().filter_map(|t| t.track.clone()).collect(),
         resolved: output,
@@ -558,6 +675,8 @@ mod tests {
                 seen: &seen,
                 recent: &recent,
                 session: None,
+                steer: &[],
+                banned: &HashSet::new(),
             },
         )
         .await
@@ -581,6 +700,8 @@ mod tests {
                 seen: &seen,
                 recent: &recent,
                 session: Some(1),
+                steer: &[],
+                banned: &HashSet::new(),
             },
         )
         .await
@@ -592,6 +713,36 @@ mod tests {
             .all(|t| duplicate_keys(t).iter().all(|k| !seen.contains(k))));
         assert_eq!(api.calls(), 0);
         assert_eq!(provider.network_calls, 0);
+        db.write(|c| {
+            for i in 0..2 {
+                c.execute("INSERT INTO play_event(track_id,artist_id,started_at,played_ms,duration_ms,end_reason,source,radio_session_id) VALUES(?1,'artist1',0,5000,200000,'skipped','radio',1)", [format!("{:022}", 100 + i)])?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let steered = build(
+            &mut provider,
+            &api,
+            &db,
+            BuildInput {
+                seed: &seed,
+                adventurousness: 0.5,
+                avoid_recent: true,
+                allow_seed_artist: false,
+                seen: &HashSet::new(),
+                recent: &[],
+                session: Some(1),
+                steer: &[],
+                banned: &HashSet::from(["artist2".to_string()]),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(steered.tracks.len() >= MIN_BATCH);
+        assert!(steered
+            .resolved
+            .iter()
+            .all(|t| t.artist != "Artist1" && t.artist != "Artist2"));
         let mut q = crate::queue::Queue::default();
         q.replace(first.tracks);
         q.append(second.tracks, false);
@@ -613,12 +764,21 @@ mod tests {
                 allow_seed_artist: false,
                 seen: &seen,
                 recent: &recent,
-                session: None
+                session: None,
+                steer: &[],
+                banned: &HashSet::new(),
             }
         )
         .await
         .is_err());
         assert_eq!(serde_json::to_string(&q).unwrap(), before);
+    }
+    #[test]
+    fn bans_match_by_name_or_id() {
+        let set = HashSet::from(["the marias".to_string(), "id:abc".to_string()]);
+        assert!(banned(&set, "The Marías", None));
+        assert!(banned(&set, "Someone", Some("abc")));
+        assert!(!banned(&set, "Someone", Some("xyz")));
     }
     #[test]
     fn one_build_and_generation_cancellation() {
