@@ -29,6 +29,7 @@ import { RadioView, startRadio } from "./radio";
 import { WindowsSettings } from "./windows-settings";
 import { addToQueue } from "./queue-actions";
 import { toggleFullscreen, exitFullscreen } from "./window-controls";
+import { sleepDue, sleepFrom, type Sleep } from "./sleep";
 type History = {
   id: number;
   name: string;
@@ -106,6 +107,12 @@ function TrackList(props: {
                   <span class="album-name">{entry().track.album}</span>
                   <span>{S.formatTime(entry().track.duration_ms)}</span>
                   <div class="row-actions">
+                    <button
+                      aria-label={`Move ${entry().track.name} to top`}
+                      onClick={() => void action("top", entry().key)}
+                    >
+                      ⤒
+                    </button>
                     <button
                       aria-label={`Move ${entry().track.name} up`}
                       onClick={() => void action("move", entry().key, -1)}
@@ -193,8 +200,28 @@ function App() {
     playbackMode().mode === "local"
       ? S.queue().current?.track
       : (S.observedTrack() ?? undefined);
+  const [undoLabel, setUndoLabel] = createSignal("");
+  let undoTimer: ReturnType<typeof setTimeout> | undefined;
+  const undoable: Record<string, string> = { remove: "Removed from queue", clear: "Queue cleared", top: "Moved to top" };
   const action = (action: string, key?: number, delta?: number) =>
-    S.guarded(() => S.rpc("queue_action", { action, key, delta }));
+    S.guarded(async () => {
+      await S.rpc("queue_action", { action, key, delta });
+      clearTimeout(undoTimer);
+      setUndoLabel(undoable[action] ?? "");
+      if (undoable[action]) undoTimer = setTimeout(() => setUndoLabel(""), 8000);
+    });
+  const [sleep, setSleep] = createSignal<Sleep>(null);
+  const [sleepChoice, setSleepChoice] = createSignal("off");
+  const checkSleep = () => {
+    if (!sleepDue(sleep(), Date.now(), S.observedTrack()?.id ?? null)) return;
+    setSleep(null);
+    setSleepChoice("off");
+    if (!S.paused()) void S.guarded(player.toggle);
+    S.setStatus("Sleep timer paused playback");
+  };
+  createEffect(checkSleep);
+  const sleepTimer = setInterval(checkSleep, 1000);
+  onCleanup(() => clearInterval(sleepTimer));
   async function signIn() {
     if (S.busy()) return;
     S.setBusy(true);
@@ -361,6 +388,8 @@ function App() {
       void S.guarded(() => player.changeVolume(S.volume() + 0.05));
     } else if (e.ctrlKey && e.key === "ArrowDown") {
       void S.guarded(() => player.changeVolume(S.volume() - 0.05));
+    } else if (!typing && e.ctrlKey && e.key.toLowerCase() === "z") {
+      void action("undo");
     } else if (e.ctrlKey && e.key.toLowerCase() === "s") {
       void action("shuffle");
     } else if (e.ctrlKey && e.key.toLowerCase() === "t") {
@@ -382,6 +411,8 @@ function App() {
       select(10);
     } else if (listKey && e.key === "PageUp") {
       select(-10);
+    } else if (listKey && e.altKey && e.key === "Home") {
+      if (S.selected() !== null) void action("top", S.selected()!);
     } else if (listKey && e.key === "Home") {
       select(-rows().length);
     } else if (listKey && e.key === "End") {
@@ -580,6 +611,7 @@ function App() {
             ＋ Add links
           </button>
         </header>
+        <Show when={undoLabel()}><div class="notice queue-notice" role="status">{undoLabel()}<button onClick={()=>void action("undo")}>Undo</button><button aria-label="Dismiss undo notification" onClick={()=>setUndoLabel("")}>×</button></div></Show>
         <Show when={S.queueNotice()}><div class="notice queue-notice" role="status">{S.queueNotice()}<button onClick={()=>{S.setQueueNotice("");S.navigate("queue");setPalette(false);setSearchPalette(false);}}>View queue</button><button aria-label="Dismiss queue notification" onClick={()=>S.setQueueNotice("")}>×</button></div></Show>
         <Show when={S.error()}>
           <div class="notice error" role="alert">
@@ -892,6 +924,22 @@ function App() {
           </div>
         </div>
         <div class="volume">
+          <select
+            aria-label="Sleep timer"
+            title="Sleep timer"
+            value={sleepChoice()}
+            onChange={(e) => {
+              const choice = e.currentTarget.value;
+              setSleepChoice(choice);
+              setSleep(sleepFrom(choice, Date.now(), S.observedTrack()?.id ?? null));
+            }}
+          >
+            <option value="off">Sleep: off</option>
+            <option value="track">End of track</option>
+            <option value="15">15 min</option>
+            <option value="30">30 min</option>
+            <option value="60">60 min</option>
+          </select>
           <button
             onClick={() =>
               void S.guarded(() => player.changeVolume(S.volume() ? 0 : 0.5))
