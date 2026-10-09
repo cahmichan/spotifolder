@@ -13,6 +13,7 @@ import * as S from "./state";
 import * as player from "./player/sdk";
 import { startRadio } from "./radio";
 import { AddQueueButton, addToQueue } from "./queue-actions";
+import { Icon } from "./icons";
 export type Card = {
   id: string;
   kind: string;
@@ -193,8 +194,8 @@ export function SearchPalette(props: { close: () => void; radioSeed?: boolean })
         aria-modal="true"
         aria-label={props.radioSeed ? "Choose a Radio seed" : "Search music"}
       >
-        <button class="close" aria-label="Close search" onClick={props.close}>
-          ×
+        <button class="close icon-button" aria-label="Close search" onClick={props.close}>
+          <Icon name="x" size={16} />
         </button>
         <h2>{props.radioSeed ? "Choose a Radio seed" : "Search Spotify"}</h2>
         <Show when={S.error()}><p role="alert" class="error">{S.error()}</p></Show>
@@ -208,8 +209,8 @@ export function SearchPalette(props: { close: () => void; radioSeed?: boolean })
           aria-controls="search-results"
           aria-activedescendant={`search-${selected()}`}
         />
-        <p>Your library updates as you type. Search Spotify for more results.</p>
-        <button class="remote-search" disabled={S.offline() || pending() || query().trim().length < 2} onClick={() => void searchRemote()}>
+        <p class="search-help">Your library updates as you type. Search Spotify for more results.</p>
+        <button class="ghost remote-search" disabled={S.offline() || pending() || query().trim().length < 2} onClick={() => void searchRemote()}>
           {pending() ? "Searching Spotify..." : "Search Spotify"}
         </button>
         <div
@@ -273,7 +274,7 @@ function Artwork(props: { url?: string | null }) {
   return (
     <Show
       when={props.url}
-      fallback={<span class="artwork-placeholder">♪</span>}
+      fallback={<span class="artwork-placeholder"><Icon name="music" size={16} /></span>}
     >
       <img
         class="list-artwork"
@@ -382,7 +383,7 @@ function VirtualCards(props: {
                       {c().name}
                       <small>{c().subtitle ?? c().kind}</small>
                     </span>
-                    <small>
+                    <small class="row-hint">
                       {c().readable === false ? "Play only" : "Open"}
                     </small>
                   </button>
@@ -621,10 +622,11 @@ export function CollectionView() {
               : "Spotify playlist"}
           </p>
         </div>
-        <button onClick={() => S.navigate("library")}>Back</button>
-        <button disabled={!rows()[selected()] || !S.ready()} onClick={()=>void S.guarded(()=>startRadio("track",rows()[selected()].track.id))}>Radio from selection</button>
+        <button class="ghost" onClick={() => S.navigate("library")}>Back</button>
+        <button class="ghost" disabled={!rows()[selected()] || !S.ready()} onClick={()=>void S.guarded(()=>startRadio("track",rows()[selected()].track.id))}>Radio from selection</button>
         <Show when={destination()?.id}>
           <button
+            class="ghost"
             onClick={() =>
               void S.guarded(() =>
                 S.rpc("open_resource", {
@@ -638,6 +640,7 @@ export function CollectionView() {
           </button>
         </Show>
         <button
+          class="primary"
           disabled={loading() && data().header.readable}
           onClick={() => void S.guarded(() => play())}
         >
@@ -745,9 +748,10 @@ export function ArtistView() {
     <section class="library-view">
       <div class="collection-header">
         <h2>{destination()?.name}</h2>
-        <button disabled={!S.ready()} onClick={()=>void S.guarded(()=>startRadio("artist",destination()!.id))}>Start artist radio</button>
-        <button onClick={() => S.navigate("library")}>Back</button>
+        <button class="primary" disabled={!S.ready()} onClick={()=>void S.guarded(()=>startRadio("artist",destination()!.id))}>Start artist radio</button>
+        <button class="ghost" onClick={() => S.navigate("library")}>Back</button>
         <button
+          class="ghost"
           onClick={() =>
             void S.guarded(() =>
               S.rpc("open_resource", { kind: "artist", id: destination()!.id }),

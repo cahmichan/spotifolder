@@ -1,6 +1,16 @@
 import { setQueue, type Entry } from "./state";
 import { setLibrarySnapshot } from "./library";
 let sample: Entry[] = [];
+const cover = (a: string, b: string, c: string) =>
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset=".55" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></linearGradient></defs><rect width="300" height="300" fill="url(#g)"/><circle cx="210" cy="95" r="48" fill="${c}" opacity=".55"/></svg>`,
+  );
+const covers = [
+  cover("#e8a87c", "#c0596b", "#2b1f3a"),
+  cover("#7ec4cf", "#3a6ea5", "#101b33"),
+  cover("#f2d16b", "#7fb069", "#1d3b2a"),
+];
 // Development-only fixture. It never reaches native IPC or the production build.
 export function loadLayoutSample() {
   const names = [
@@ -26,7 +36,7 @@ export function loadLayoutSample() {
       artist_id: "",
       album: "The Bends",
       album_id: null,
-      image: null,
+      image: i % 4 === 3 ? null : covers[i % covers.length],
       duration_ms: 240000,
       isrc: null,
     },
@@ -48,6 +58,7 @@ export function loadLayoutSample() {
       name: `Playlist ${i + 1}`,
       readable: i !== 1,
       subtitle: i === 1 ? "Followed playlist" : "Your playlist",
+      image: i % 5 === 4 ? undefined : covers[i % covers.length],
     })),
     albums: Array.from({ length: 1500 }, (_, i) => ({
       id: String(i).padStart(22, "0"),

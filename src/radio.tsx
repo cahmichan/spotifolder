@@ -31,14 +31,14 @@ export function RadioView(props: { search: () => void }) {
   const current=()=>S.playbackMode().mode==="local"?S.queue().current?.track:S.observedTrack();
   return <section class="radio-view">
     <div class="radio-controls">
-      <span class="eyebrow">DISCOVER SOMETHING CLOSE</span>
+      <span class="eyebrow">Radio station</span>
       <h2>{radioStatus().seed?.title ?? radioStatus().seed?.artist ?? "Choose your starting point"}</h2>
       <Show when={radioStatus().seed?.title}><p>{radioStatus().seed?.artist}</p></Show>
       <div class="radio-actions">
-        <button disabled={!current() || !S.ready()} onClick={()=>void S.guarded(()=>startRadio("track",current()!.id))}>Radio from current track</button>
-        <button disabled={!current()?.artist_id || !S.ready()} onClick={()=>void S.guarded(()=>startRadio("artist",current()!.artist_id))}>Radio from current artist</button>
-        <button onClick={props.search}>Search for a seed</button>
-        <button disabled={radioStatus().state==="idle"} onClick={()=>void S.guarded(async()=>{await S.rpc("radio_stop");setRadioStatus(await S.rpc<Status>("radio_snapshot"));})}>Stop radio</button>
+        <button class="primary" disabled={!current() || !S.ready()} onClick={()=>void S.guarded(()=>startRadio("track",current()!.id))}>Radio from current track</button>
+        <button class="ghost" disabled={!current()?.artist_id || !S.ready()} onClick={()=>void S.guarded(()=>startRadio("artist",current()!.artist_id))}>Radio from current artist</button>
+        <button class="ghost" onClick={props.search}>Search for a seed</button>
+        <button class="ghost" disabled={radioStatus().state==="idle"} onClick={()=>void S.guarded(async()=>{await S.rpc("radio_stop");setRadioStatus(await S.rpc<Status>("radio_snapshot"));})}>Stop radio</button>
       </div>
       <Show when={radioStatus().state!=="idle" && S.playbackMode().mode==="local" && S.queue().current?.radio_session_id!=null && S.queue().current?.radio_session_id===radioStatus().session}>
         <div class="radio-actions" aria-label="Steer this station">
@@ -52,13 +52,13 @@ export function RadioView(props: { search: () => void }) {
         <label><input type="checkbox" checked={radioStatus().allow_seed_artist} onChange={e=>preferences(undefined,undefined,e.currentTarget.checked)}/> Allow seed artist</label>
       </div>
       <p class="muted">Preferences apply to the next refill. Stop keeps the current track and queued songs.</p>
-      <p role="status" aria-live="polite">{radioStatus().state==="checking"?"Checking Radio availability…":radioStatus().state==="building"?"Building your next songs…":radioStatus().state==="ready"?"Radio ready":radioStatus().state==="error"?radioStatus().message:"Pick a track or artist, or use Ctrl+Enter in search."}</p>
+      <p class="radio-state" role="status" aria-live="polite">{radioStatus().state==="checking"?"Checking Radio availability…":radioStatus().state==="building"?"Building your next songs…":radioStatus().state==="ready"?"Radio ready":radioStatus().state==="error"?radioStatus().message:"Pick a track or artist, or use Ctrl+Enter in search."}</p>
       <Show when={radioStatus().state==="error" && radioStatus().seed}>
         <div class="radio-actions"><button onClick={()=>void S.guarded(()=>startRadio(radioStatus().seed!.kind,radioStatus().seed!.id))}>Try this seed again</button>
         <button onClick={()=>openCard({kind:"artist",id:radioStatus().seed!.artist_id,name:radioStatus().seed!.artist})}>Browse artist albums</button></div>
       </Show>
     </div>
-    <h3>Upcoming <button onClick={()=>S.navigate("queue")}>Edit queue</button></h3>
+    <div class="section-title"><h3>Upcoming</h3><button class="ghost" onClick={()=>S.navigate("queue")}>Edit queue</button></div>
     <div class="track-scroll radio-upcoming" role="list" aria-label="Radio upcoming tracks">
       <Show when={S.playbackMode().mode==="local" && S.queue().source==="radio" && S.queue().radio_session_id===radioStatus().session} fallback={<p class="muted">Start a station to choose what comes next.</p>}>
         <For each={S.queue().upcoming.slice(0,30)}>{e=><div class="collection-row" role="listitem"><div class="track-name"><strong>{e.track.name}</strong><span>{e.track.artists}</span></div><span>{S.formatTime(e.track.duration_ms)}</span></div>}</For>
