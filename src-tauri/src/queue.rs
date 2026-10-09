@@ -164,6 +164,10 @@ impl Queue {
     pub fn mark_radio(&mut self, id: i64) {
         self.tag_radio_after(id, 0);
     }
+    pub fn start_radio(&mut self, seed: Option<Track>, tracks: Vec<Track>, id: i64) {
+        self.replace(seed.into_iter().chain(tracks).collect());
+        self.mark_radio(id);
+    }
     pub fn append_radio(&mut self, tracks: Vec<Track>, id: i64) {
         let key = self.next_key;
         self.append(tracks, false);
@@ -445,6 +449,27 @@ mod tests {
         empty.append_radio(vec![track("first"), track("second")], 7);
         assert_eq!(empty.current.as_ref().unwrap().track.id, "first");
         assert_eq!(empty.current.as_ref().unwrap().radio_session_id, Some(7));
+    }
+    #[test]
+    fn radio_station_plays_its_seed_track_first() {
+        let mut q = Queue {
+            shuffle: true,
+            ..Queue::default()
+        };
+        q.start_radio(Some(tracks(1).remove(0)), tracks(6).split_off(1), 3);
+        let current = q.current.as_ref().unwrap();
+        assert_eq!(current.track.id, format!("{:022}", 0));
+        assert_eq!(current.radio_session_id, Some(3));
+        assert_eq!(q.upcoming.len(), 5);
+        assert!(q.upcoming.iter().all(|e| e.radio_session_id == Some(3)));
+        assert_eq!(q.source.as_deref(), Some("radio"));
+        let mut artist = Queue::default();
+        artist.start_radio(None, tracks(3), 4);
+        assert_eq!(
+            artist.current.as_ref().unwrap().track.id,
+            format!("{:022}", 0)
+        );
+        assert_eq!(artist.upcoming.len(), 2);
     }
     fn tracks(n: usize) -> Vec<Track> {
         (0..n)

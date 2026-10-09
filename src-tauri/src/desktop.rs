@@ -101,6 +101,22 @@ async fn issue(s: &State, q: &mut Queue, position: u64, transfer: bool) -> Resul
     s.perf.mark("window_reissue", position as f64).ok();
     Ok(())
 }
+async fn pause(s: &State) -> Result<()> {
+    let device = s.device.lock().unwrap().clone();
+    if let Some(d) = device {
+        s.client
+            .scheduler
+            .request(
+                spotifolder_core::spotify::Priority::Playback,
+                spotifolder_core::spotify::Method::PUT,
+                "/me/player/pause",
+                vec![("device_id".into(), d)],
+                None,
+            )
+            .await?;
+    }
+    Ok(())
+}
 #[tauri::command]
 fn auth_status(s: tauri::State<State>) -> bool {
     !s.offline && s.auth.has_login()
@@ -486,19 +502,7 @@ async fn report_player_state(
         if q.dirty || q.needs_refill() {
             issue(&s, &mut q, value.position, false).await?;
             if value.paused {
-                let device = s.device.lock().unwrap().clone();
-                if let Some(d) = device {
-                    s.client
-                        .scheduler
-                        .request(
-                            spotifolder_core::spotify::Priority::Playback,
-                            spotifolder_core::spotify::Method::PUT,
-                            "/me/player/pause",
-                            vec![("device_id".into(), d)],
-                            None,
-                        )
-                        .await?;
-                }
+                pause(&s).await?;
             }
         }
         persist(&s, &q)?;
@@ -1176,24 +1180,39 @@ async fn build_radio(
     }
     s.db.tracks(batch.tracks.clone())?;
     let mut next = q.clone();
+    let resume = s.player.lock().unwrap().as_ref().and_then(|p| {
+        (start.is_some()
+            && !p.ended
+            && seed.track.is_some()
+            && (p.track.id == seed.id || p.linked_from.as_deref() == Some(seed.id.as_str())))
+        .then_some(p.paused)
+    });
+    let position = if resume.is_some() {
+        current_position(s)
+    } else {
+        0
+    };
+    let seed_track = seed.track.clone();
     let id = if start.is_some() {
         s.db.write(move|c|{c.execute("INSERT INTO radio_session(seed_kind,seed_id,adventurousness,started_at) VALUES(?1,?2,?3,?4)",rusqlite::params![seed.kind,seed.id,a,spotifolder_core::lastfm::now_ms()])?;Ok(c.last_insert_rowid())})?
     } else {
         session.ok_or_else(|| AppError::from("Radio session ended"))?
     };
     if start.is_some() {
-        next.replace(batch.tracks);
-        next.source = Some("radio".into());
-        next.mark_radio(id);
+        next.start_radio(seed_track, batch.tracks, id);
         tokio::time::timeout(
             std::time::Duration::from_secs(30),
-            issue(s, &mut next, 0, true),
+            issue(s, &mut next, position, true),
         )
         .await
         .map_err(|_| {
             AppError::from("Radio playback request timed out. Your saved queue is preserved.")
         })??;
-        s.recorder.lock().unwrap().close(&s.db, "skipped")?;
+        match resume {
+            Some(true) => pause(s).await?,
+            Some(false) => {}
+            None => s.recorder.lock().unwrap().close(&s.db, "skipped")?,
+        }
     } else {
         let exhausted = next.current.is_none()
             || next.upcoming.is_empty()
