@@ -968,6 +968,9 @@ header.hidden {
   pointer-events: none;
   transition: background-image 600ms var(--ease);
 }
+.window-hidden .ambient {
+  display: none;
+}
 .now-art {
   width: min(320px, 42vh);
   height: min(320px, 42vh);

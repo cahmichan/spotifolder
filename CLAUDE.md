@@ -14,7 +14,8 @@ node --test tests/*.test.ts                              # frontend tests (Node 
 cargo test --manifest-path src-tauri/Cargo.toml --lib    # Rust tests
 npx tsc --noEmit                                         # typecheck
 cargo check --manifest-path src-tauri/Cargo.toml         # Rust check (core lib + helper bins, no Tauri)
-cargo check --manifest-path src-tauri/Cargo.toml --features desktop   # include the Tauri app (Windows only; fails on Linux, skip in cloud)
+cargo check --manifest-path src-tauri/Cargo.toml --features desktop   # include the Tauri app (fails on a Linux host target)
+cargo clippy --manifest-path src-tauri/Cargo.toml --features desktop --target x86_64-pc-windows-gnu -- -D warnings   # Tauri app from Linux: needs `rustup target add x86_64-pc-windows-gnu` and gcc-mingw-w64-x86-64
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 npm run build                                            # tsc --noEmit && vite build -> dist/
 npm run release                                          # Windows exe: tauri build --features desktop --no-bundle (LOCAL ONLY)
