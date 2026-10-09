@@ -33,6 +33,7 @@ struct State {
     radio_job: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     media_enabled: Mutex<bool>,
     windows_notice: Mutex<Option<String>>,
+    undo: Mutex<Option<Queue>>,
 }
 #[derive(Clone, serde::Deserialize)]
 struct PlayerState {
@@ -57,6 +58,38 @@ fn persist(s: &State, q: &Queue) -> Result<()> {
 }
 fn emit(app: &tauri::AppHandle, q: &Queue) {
     let _ = app.emit("queue_changed", q);
+}
+fn save_position(s: &State, q: &Queue, saved: &mut String) {
+    let Some(current) = &q.current else {
+        return;
+    };
+    let playing = s
+        .player
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|p| p.track.id == current.track.id);
+    if !playing {
+        return;
+    }
+    let value = format!("{}:{}", current.track.id, current_position(s));
+    if *saved != value && s.db.set("resume_position", &value).is_ok() {
+        *saved = value;
+    }
+}
+fn resume_position(s: &State, q: &Queue) -> u64 {
+    if s.player.lock().unwrap().is_some() {
+        return current_position(s);
+    }
+    let saved =
+        s.db.setting("resume_position")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+    match (saved.split_once(':'), &q.current) {
+        (Some((id, pos)), Some(e)) if e.track.id == id => pos.parse().unwrap_or(0),
+        _ => 0,
+    }
 }
 fn current_position(s: &State) -> u64 {
     let player = s.player.lock().unwrap();
@@ -99,6 +132,30 @@ async fn issue(s: &State, q: &mut Queue, position: u64, transfer: bool) -> Resul
     *q = next;
     persist(s, q)?;
     s.perf.mark("window_reissue", position as f64).ok();
+    if s.player
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|p| !p.paused && !p.ended)
+    {
+        s.perf.mark("reissue_while_playing", 1.).ok();
+    }
+    Ok(())
+}
+async fn pause(s: &State) -> Result<()> {
+    let device = s.device.lock().unwrap().clone();
+    if let Some(d) = device {
+        s.client
+            .scheduler
+            .request(
+                spotifolder_core::spotify::Priority::Playback,
+                spotifolder_core::spotify::Method::PUT,
+                "/me/player/pause",
+                vec![("device_id".into(), d)],
+                None,
+            )
+            .await?;
+    }
     Ok(())
 }
 #[tauri::command]
@@ -245,6 +302,29 @@ async fn queue_action(
             stop_radio(&s, Some(&app));
             next.clear();
         }
+        "top" => {
+            let to_front = -(next.upcoming.len() as i32);
+            next.move_by(
+                key.ok_or_else(|| AppError::from("Select a track"))?,
+                to_front,
+            )
+        }
+        "undo" => {
+            let snapshot = s
+                .undo
+                .lock()
+                .unwrap()
+                .take()
+                .filter(|u| {
+                    u.current.as_ref().map(|e| e.key) == next.current.as_ref().map(|e| e.key)
+                })
+                .ok_or_else(|| AppError::from("Nothing to undo"))?;
+            let (window, cursor) = (next.window.clone(), next.window_cursor);
+            next = snapshot;
+            next.window = window;
+            next.window_cursor = cursor;
+            next.dirty = true;
+        }
         "shuffle" => next.toggle_shuffle(),
         "repeat" => {
             next.repeat = match next.repeat {
@@ -285,7 +365,7 @@ async fn queue_action(
             s.recorder.lock().unwrap().close(&s.db, "skipped")?;
         }
         "resume" => {
-            let pos = current_position(&s);
+            let pos = resume_position(&s, &next);
             issue(&s, &mut next, pos, true).await?;
         }
         "next" => {
@@ -305,6 +385,9 @@ async fn queue_action(
         _ => return Err("Unknown queue action".into()),
     }
     persist(&s, &next)?;
+    if ["remove", "move", "top", "clear"].contains(&action.as_str()) {
+        *s.undo.lock().unwrap() = Some(q.clone());
+    }
     *q = next;
     emit(&app, &q);
     maybe_refill(&app, &s, &q);
@@ -483,22 +566,10 @@ async fn report_player_state(
     *s.player.lock().unwrap() = Some(value.clone());
     *s.position_at.lock().unwrap() = Instant::now();
     if changed {
-        if q.dirty || q.needs_refill() {
+        if q.needs_reissue() || q.needs_refill() {
             issue(&s, &mut q, value.position, false).await?;
             if value.paused {
-                let device = s.device.lock().unwrap().clone();
-                if let Some(d) = device {
-                    s.client
-                        .scheduler
-                        .request(
-                            spotifolder_core::spotify::Priority::Playback,
-                            spotifolder_core::spotify::Method::PUT,
-                            "/me/player/pause",
-                            vec![("device_id".into(), d)],
-                            None,
-                        )
-                        .await?;
-                }
+                pause(&s).await?;
             }
         }
         persist(&s, &q)?;
@@ -777,8 +848,7 @@ async fn play_cached_tracks(
     }
     let mut tracks = Vec::new();
     for id in ids {
-        let cached=s.db.read(|c|{use rusqlite::OptionalExtension;c.query_row("SELECT id,name,artists_display,primary_artist_id,album_id,album_name,image_url,duration_ms,isrc FROM track WHERE id=?",[&id],|r|Ok(Track{id:r.get(0)?,name:r.get(1)?,artists:r.get(2)?,artist_id:r.get(3)?,album_id:r.get(4)?,album:r.get(5)?,image:r.get(6)?,duration_ms:r.get::<_,Option<u64>>(7)?.unwrap_or(0),isrc:r.get(8)?})).optional()})?;
-        tracks.push(match cached {
+        tracks.push(match s.db.track(&id)? {
             Some(t) => t,
             None => s.client.track(&id).await?,
         });
@@ -979,6 +1049,7 @@ fn radio_set_adventurousness(
     value: f64,
     avoid_recent: bool,
     allow_seed_artist: bool,
+    prefer_liked: bool,
     app: tauri::AppHandle,
     s: tauri::State<State>,
 ) -> Result<()> {
@@ -988,11 +1059,59 @@ fn radio_set_adventurousness(
     s.db.set("radio_adventurousness", &value.to_string())?;
     s.db.set("radio_avoid_recent", &avoid_recent.to_string())?;
     s.db.set("radio_allow_seed_artist", &allow_seed_artist.to_string())?;
+    s.db.set("radio_prefer_liked", &prefer_liked.to_string())?;
     let mut r = s.radio.lock().unwrap();
     r.status.adventurousness = value;
     r.status.avoid_recent = avoid_recent;
     r.status.allow_seed_artist = allow_seed_artist;
+    r.status.prefer_liked = prefer_liked;
     let _ = app.emit("radio_status", &r.status);
+    Ok(())
+}
+#[tauri::command]
+async fn radio_steer(
+    action: String,
+    app: tauri::AppHandle,
+    s: tauri::State<'_, State>,
+) -> Result<()> {
+    let mut q = s.queue.lock().await;
+    let current = q
+        .current
+        .clone()
+        .filter(|e| e.radio_session_id.is_some())
+        .ok_or_else(|| AppError::from("Play a Radio track first"))?;
+    let track = current.track;
+    let artist = track
+        .artists
+        .split(", ")
+        .next()
+        .unwrap_or(&track.artists)
+        .to_string();
+    {
+        let mut r = s.radio.lock().unwrap();
+        if r.status.session != current.radio_session_id || r.status.state == "idle" {
+            return Err("This Radio station has stopped".into());
+        }
+        match action.as_str() {
+            "more" => r.steer = vec![(artist.clone(), track.name.clone())],
+            "ban" => {
+                r.banned
+                    .insert(spotifolder_core::radio::normalize::normalize(&artist));
+                r.banned.insert(format!("id:{}", track.artist_id));
+            }
+            _ => return Err("Unknown Radio action".into()),
+        }
+    }
+    let mut next = q.clone();
+    if action == "more" {
+        next.drop_radio_after(2, |_| true);
+    } else {
+        next.drop_radio_after(0, |t| t.artist_id == track.artist_id);
+    }
+    persist(&s, &next)?;
+    *q = next;
+    emit(&app, &q);
+    maybe_refill(&app, &s, &q);
     Ok(())
 }
 #[tauri::command]
@@ -1022,6 +1141,8 @@ async fn radio_start(
         r.status.session = None;
         r.seen.clear();
         r.recent.clear();
+        r.steer.clear();
+        r.banned.clear();
         r.retries = 0;
         r.building = true;
         r.status.state = "building".into();
@@ -1097,7 +1218,9 @@ async fn build_radio(
     start: Option<(String, String)>,
     calls: usize,
 ) -> Result<()> {
-    s.client.scheduler.ensure_available("/search").await?;
+    if start.is_some() {
+        s.client.scheduler.ensure_available("/search").await?;
+    }
     let seed = if let Some((kind, id)) = &start {
         tokio::time::timeout(
             std::time::Duration::from_secs(25),
@@ -1114,7 +1237,7 @@ async fn build_radio(
             .clone()
             .ok_or_else(|| AppError::from("Radio has no seed"))?
     };
-    let (a, avoid, allow, seen, recent, session) = {
+    let (a, avoid, allow, liked, mut seen, recent, session, steer, banned) = {
         let mut r = s.radio.lock().unwrap();
         if !r.accepts(g) {
             return Ok(());
@@ -1138,12 +1261,24 @@ async fn build_radio(
             st.adventurousness,
             st.avoid_recent,
             st.allow_seed_artist,
+            st.prefer_liked,
             r.seen.clone(),
             r.recent.clone(),
             st.session,
+            r.steer.clone(),
+            r.banned.clone(),
         )
     };
     let mut provider = s.radio_provider.lock().await;
+    let opener = if start.is_some() && seed.track.is_none() {
+        spotifolder_core::radio::service::artist_opener(&mut provider, &s.client.scheduler, &seed)
+            .await
+    } else {
+        None
+    };
+    if let Some(t) = &opener {
+        seen.extend(spotifolder_core::radio::duplicate_keys(t));
+    }
     let mut batch = tokio::time::timeout(
         std::time::Duration::from_secs(90),
         spotifolder_core::radio::service::build(
@@ -1155,9 +1290,12 @@ async fn build_radio(
                 adventurousness: a,
                 avoid_recent: avoid,
                 allow_seed_artist: allow,
+                prefer_liked: liked,
                 seen: &seen,
                 recent: &recent,
                 session,
+                steer: &steer,
+                banned: &banned,
             },
         ),
     )
@@ -1176,24 +1314,42 @@ async fn build_radio(
     }
     s.db.tracks(batch.tracks.clone())?;
     let mut next = q.clone();
+    let resume = s.player.lock().unwrap().as_ref().and_then(|p| {
+        (start.is_some()
+            && !p.ended
+            && seed.track.is_some()
+            && (p.track.id == seed.id || p.linked_from.as_deref() == Some(seed.id.as_str())))
+        .then_some(p.paused)
+    });
+    let position = if resume.is_some() {
+        current_position(s)
+    } else {
+        0
+    };
+    let seed_track = seed
+        .track
+        .clone()
+        .or_else(|| opener.as_ref().and_then(|t| t.track.clone()));
     let id = if start.is_some() {
         s.db.write(move|c|{c.execute("INSERT INTO radio_session(seed_kind,seed_id,adventurousness,started_at) VALUES(?1,?2,?3,?4)",rusqlite::params![seed.kind,seed.id,a,spotifolder_core::lastfm::now_ms()])?;Ok(c.last_insert_rowid())})?
     } else {
         session.ok_or_else(|| AppError::from("Radio session ended"))?
     };
     if start.is_some() {
-        next.replace(batch.tracks);
-        next.source = Some("radio".into());
-        next.mark_radio(id);
+        next.start_radio(seed_track, batch.tracks, id);
         tokio::time::timeout(
             std::time::Duration::from_secs(30),
-            issue(s, &mut next, 0, true),
+            issue(s, &mut next, position, true),
         )
         .await
         .map_err(|_| {
             AppError::from("Radio playback request timed out. Your saved queue is preserved.")
         })??;
-        s.recorder.lock().unwrap().close(&s.db, "skipped")?;
+        match resume {
+            Some(true) => pause(s).await?,
+            Some(false) => {}
+            None => s.recorder.lock().unwrap().close(&s.db, "skipped")?,
+        }
     } else {
         let exhausted = next.current.is_none()
             || next.upcoming.is_empty()
@@ -1229,7 +1385,8 @@ async fn build_radio(
     r.retries = 0;
     r.retry_at = None;
     r.building = false;
-    for t in batch.resolved {
+    r.steer.clear();
+    for t in opener.into_iter().chain(batch.resolved) {
         r.seen.extend(spotifolder_core::radio::duplicate_keys(&t));
         r.recent.push(t);
     }
@@ -1245,9 +1402,9 @@ pub fn run() {
     let epoch = spotifolder_core::perf::epoch_ms();
     let offline = std::env::args().any(|a| a == "--offline");
     let app=tauri::Builder::default().plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, shortcut, event| { use tauri_plugin_global_shortcut::ShortcutState; let code = format!("{:?}", shortcut.key); if let Some(action) = spotifolder_core::windows_prefs::media_action(&code, event.state() == ShortcutState::Pressed) { let _ = app.emit("media_action", action); } }).build()).plugin(tauri_plugin_single_instance::init(|app,_,_|{if let Some(w)=app.get_webview_window("main"){let _=w.show();let _=w.unminimize();let _=w.set_focus();}})).plugin(tauri_plugin_opener::init()).plugin(tauri_plugin_window_state::Builder::default().build()).setup(move|app|{
-let db=Db::open(&spotifolder_core::data_dir().join("spotifolder.sqlite"))?;let queue=db.setting("queue")?.and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();let perf=Perf::new(started,epoch)?;perf.mark("db_open",started.elapsed().as_secs_f64()*1000.0)?;let auth=Auth::new();let client=Client{scheduler:if offline {Scheduler::offline(auth.clone())}else{Scheduler::new(auth.clone())}};app.manage(State{offline,media_enabled:Mutex::new(false),windows_notice:Mutex::new(None),radio:Mutex::new(spotifolder_core::radio::service::Session{status:spotifolder_core::radio::service::Status{adventurousness:db.setting("radio_adventurousness")?.and_then(|v|v.parse::<f64>().ok()).filter(|v|v.is_finite() && (0.0..=1.0).contains(v)).unwrap_or(0.5),avoid_recent:db.setting("radio_avoid_recent")?.as_deref()!=Some("false"),allow_seed_artist:db.setting("radio_allow_seed_artist")?.as_deref()!=Some("false"),..Default::default()},..Default::default()}),radio_provider:tokio::sync::Mutex::new(spotifolder_core::lastfm::LastFm::production(db.clone())?),radio_job:Mutex::new(None),library:Library::new(db.clone(),client.clone()),playback:Mutex::new(serde_json::json!({"mode":"local"})),client,auth,db:db.clone(),queue:tokio::sync::Mutex::new(queue),recorder:Mutex::new(Recorder::new()),device:Mutex::new(None),player:Mutex::new(None),position_at:Mutex::new(Instant::now()),awaiting:Mutex::new(None),perf});if !offline && db.setting("media_keys")?.as_deref()==Some("true") { if let Err(error)=set_media_keys(app.handle(), true) { *app.state::<State>().windows_notice.lock().unwrap()=Some(error.to_string()); } }let mut notices=app.state::<State>().client.scheduler.notices();let notice_handle=app.handle().clone();tauri::async_runtime::spawn(async move{while notices.changed().await.is_ok(){let seconds=*notices.borrow_and_update();let _=notice_handle.emit("rate_limited",seconds);}});let handle=app.handle().clone();tauri::async_runtime::spawn(async move{if offline {return;}let _=db.housekeeping();loop{tokio::time::sleep(std::time::Duration::from_secs(5)).await;let s=handle.state::<State>();let _=s.recorder.lock().unwrap().idle(&s.db);let _=s.db.housekeeping();let q=s.queue.lock().await;maybe_refill(&handle,&s,&q);}});
+let db=Db::open(&spotifolder_core::data_dir().join("spotifolder.sqlite"))?;let queue=db.setting("queue")?.and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();let perf=Perf::new(started,epoch)?;perf.mark("db_open",started.elapsed().as_secs_f64()*1000.0)?;let auth=Auth::new();let client=Client{scheduler:if offline {Scheduler::offline(auth.clone())}else{Scheduler::new(auth.clone())}};app.manage(State{offline,media_enabled:Mutex::new(false),windows_notice:Mutex::new(None),undo:Mutex::new(None),radio:Mutex::new(spotifolder_core::radio::service::Session{status:spotifolder_core::radio::service::Status{adventurousness:db.setting("radio_adventurousness")?.and_then(|v|v.parse::<f64>().ok()).filter(|v|v.is_finite() && (0.0..=1.0).contains(v)).unwrap_or(0.5),avoid_recent:db.setting("radio_avoid_recent")?.as_deref()!=Some("false"),allow_seed_artist:db.setting("radio_allow_seed_artist")?.as_deref()!=Some("false"),prefer_liked:db.setting("radio_prefer_liked")?.as_deref()!=Some("false"),..Default::default()},..Default::default()}),radio_provider:tokio::sync::Mutex::new(spotifolder_core::lastfm::LastFm::production(db.clone())?),radio_job:Mutex::new(None),library:Library::new(db.clone(),client.clone()),playback:Mutex::new(serde_json::json!({"mode":"local"})),client,auth,db:db.clone(),queue:tokio::sync::Mutex::new(queue),recorder:Mutex::new(Recorder::new()),device:Mutex::new(None),player:Mutex::new(None),position_at:Mutex::new(Instant::now()),awaiting:Mutex::new(None),perf});if !offline && db.setting("media_keys")?.as_deref()==Some("true") { if let Err(error)=set_media_keys(app.handle(), true) { *app.state::<State>().windows_notice.lock().unwrap()=Some(error.to_string()); } }let mut notices=app.state::<State>().client.scheduler.notices();let notice_handle=app.handle().clone();tauri::async_runtime::spawn(async move{while notices.changed().await.is_ok(){let seconds=*notices.borrow_and_update();let _=notice_handle.emit("rate_limited",seconds);}});let handle=app.handle().clone();tauri::async_runtime::spawn(async move{if offline {return;}let _=db.housekeeping();let mut saved=String::new();loop{tokio::time::sleep(std::time::Duration::from_secs(5)).await;let s=handle.state::<State>();let _=s.recorder.lock().unwrap().idle(&s.db);let _=s.db.housekeeping();let q=s.queue.lock().await;maybe_refill(&handle,&s,&q);save_position(&s,&q,&mut saved);}});
 let window=tauri::WebviewWindowBuilder::new(app,"main",WebviewUrl::App("index.html".into())).title("Spotifolder").inner_size(1200.,800.).min_inner_size(820.,560.).on_navigation(|u|(u.scheme()=="http"&&u.host_str()==Some("127.0.0.1")&&u.port()==Some(1421))||(u.scheme()=="http"&&u.host_str()==Some("tauri.localhost"))||(u.scheme()=="tauri"&&u.host_str()==Some("localhost"))).on_new_window(|_,_|tauri::webview::NewWindowResponse::Deny).devtools(cfg!(debug_assertions)).build()?;
-window.with_webview(|view|{use windows_core::Interface;unsafe{if let Ok(core)=view.controller().CoreWebView2(){if let Ok(settings)=core.Settings(){let _=settings.SetAreDefaultContextMenusEnabled(false);if !cfg!(debug_assertions){let _=settings.SetAreDevToolsEnabled(false);if let Ok(s)=settings.cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3>(){let _=s.SetAreBrowserAcceleratorKeysEnabled(false);}}}}}})?;Ok(())}).invoke_handler(tauri::generate_handler![auth_status,access_token,login,cancel_login,logout,bootstrap,device_ready,load_tracks,queue_action,step,report_player_state,liked,like,setting,history,diagnostics,mark,open_track,album_artwork,library_snapshot,library_sync,local_search,search,collection_cached,collection,artist,play_collection,play_cached_tracks,play_context,focus_player,external_queue,transfer_here,open_resource,radio_available,radio_start,radio_set_adventurousness,radio_stop,radio_snapshot,windows_preferences,windows_preference]).build(tauri::generate_context!()).expect("Spotifolder startup failed");
+window.with_webview(|view|{use windows_core::Interface;unsafe{if let Ok(core)=view.controller().CoreWebView2(){if let Ok(settings)=core.Settings(){let _=settings.SetAreDefaultContextMenusEnabled(false);if !cfg!(debug_assertions){let _=settings.SetAreDevToolsEnabled(false);if let Ok(s)=settings.cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3>(){let _=s.SetAreBrowserAcceleratorKeysEnabled(false);}}}}}})?;Ok(())}).invoke_handler(tauri::generate_handler![auth_status,access_token,login,cancel_login,logout,bootstrap,device_ready,load_tracks,queue_action,step,report_player_state,liked,like,setting,history,diagnostics,mark,open_track,album_artwork,library_snapshot,library_sync,local_search,search,collection_cached,collection,artist,play_collection,play_cached_tracks,play_context,focus_player,external_queue,transfer_here,open_resource,radio_available,radio_start,radio_steer,radio_set_adventurousness,radio_stop,radio_snapshot,windows_preferences,windows_preference]).build(tauri::generate_context!()).expect("Spotifolder startup failed");
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
             let s = app.state::<State>();

@@ -17,7 +17,9 @@ import {
   showError,
   setObservedTrack,
   playbackMode,
+  onError,
 } from "../state";
+import { createErrorSkipper, createWatchdog, isDeviceLost } from "../reconnect";
 type SdkTrack = {
   id: string;
   uri: string;
@@ -57,7 +59,6 @@ let device: string | null = null;
 let state: State | null = null;
 let at = 0;
 let raf = 0;
-let reconnecting = false;
 let hiddenAt = 0;
 let connecting: Promise<void> | null = null;
 let loaded: Promise<void> | null = null;
@@ -141,6 +142,15 @@ async function connectInner() {
       player.addListener(kind, ({ message }: { message: string }) => {
         showError(message);
         mark("sdk_error", 1);
+        if (
+          kind === "playback_error" &&
+          active() &&
+          playbackMode().mode === "local" &&
+          skipper.shouldSkip()
+        ) {
+          setStatus("Skipped a track that could not play");
+          void rpc("queue_action", { action: "next" }).catch(showError);
+        }
       });
     player.addListener("ready", ({ device_id }: { device_id: string }) => {
       device = device_id;
@@ -157,7 +167,7 @@ async function connectInner() {
       setActive(false);
       setStatus("Player disconnected");
       void rpc("device_ready", { id: null });
-      if (navigator.onLine) void guarded(reconnect);
+      void guarded(reconnect);
     });
     player.addListener("autoplay_failed", () =>
       setStatus("Click Play to allow audio"),
@@ -206,6 +216,7 @@ async function connectInner() {
         mark("play_latency", performance.now() - playAt);
         playAt = null;
       }
+      if (!next.paused && !next.loading && next.position > 0) skipper.reset();
       const t = next.track_window.current_track;
       setObservedTrack({
         id: t.id,
@@ -271,12 +282,32 @@ export async function activate() {
   await player!.activateElement();
   playAt = performance.now();
 }
+async function fade(from: number, to: number, ms = 150) {
+  for (let i = 1; i <= 6; i++) {
+    await new Promise((r) => setTimeout(r, ms / 6));
+    await player!.setVolume(from + ((to - from) * i) / 6);
+  }
+}
 export async function toggle() {
   await activate();
   if (!state || !state.track_window.current_track) {
     await rpc("queue_action", { action: "resume" });
-  } else if (paused()) await player!.resume();
-  else await player!.pause();
+  } else if (paused()) {
+    try {
+      await player!.setVolume(0);
+      await player!.resume();
+      await fade(0, volume());
+    } finally {
+      await player!.setVolume(volume());
+    }
+  } else {
+    try {
+      await fade(volume(), 0);
+      await player!.pause();
+    } finally {
+      await player!.setVolume(volume());
+    }
+  }
 }
 export async function step(direction: "next" | "previous") {
   if (!active()) throw new Error("Start playback first.");
@@ -311,6 +342,7 @@ export async function changeVolume(v: number) {
   await rpc("setting", { key: "volume", value: String(v) });
 }
 export async function disconnect() {
+  watchdog.stop();
   player?.disconnect();
   device = null;
   state = null;
@@ -321,21 +353,49 @@ export async function disconnect() {
   progress();
   await rpc("device_ready", { id: null });
 }
-export async function reconnect() {
-  if (reconnecting || !player || !navigator.onLine) return;
-  reconnecting = true;
-  const restore = !!state && !state.paused && playbackMode().mode === "local";
-  try {
-    player.disconnect();
+const skipper = createErrorSkipper();
+let restore = false;
+const watchdog = createWatchdog({
+  connect: async () => {
+    player?.disconnect();
     device = null;
     setReady(false);
     await connect();
-    if (restore && queue().current)
+    if (restore && queue().current) {
+      restore = false;
       await rpc("queue_action", { action: "resume" });
-  } finally {
-    reconnecting = false;
-  }
+    }
+  },
+  online: () => navigator.onLine,
+  schedule: (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  },
+  onState: (s) => {
+    if (s.kind === "reconnecting")
+      setStatus(`Player disconnected · retrying in ${Math.round(s.retryIn / 1000)} s`);
+    else if (s.kind === "offline") setStatus("Offline · waiting for the network");
+  },
+});
+export async function reconnect() {
+  if (!player) return;
+  if (!watchdog.pending)
+    restore = !!state && !state.paused && playbackMode().mode === "local";
+  await watchdog.trigger();
 }
+onError((e) => {
+  if (player && isDeviceLost(e)) void reconnect();
+});
+setInterval(() => {
+  if (!player || !device || !state || state.paused) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Player heartbeat timed out")), 5000);
+  });
+  Promise.race([player.getCurrentState(), timeout])
+    .catch(() => void guarded(reconnect))
+    .finally(() => clearTimeout(timer));
+}, 30000);
 window.addEventListener("online", () => void guarded(reconnect));
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {

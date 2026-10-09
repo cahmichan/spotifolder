@@ -6,8 +6,8 @@ import * as player from "./player/sdk";
 import { openCard } from "./library";
 import { beginRadio } from "./radio-start";
 type Seed = { kind: string; id: string; artist: string; title: string | null; artist_id: string };
-type Status = { state: string; session: number | null; seed: Seed | null; adventurousness: number; avoid_recent: boolean; allow_seed_artist: boolean; message: string | null; metrics: Record<string, unknown> };
-export const [radioStatus, writeRadioStatus] = createSignal<Status>({state:"idle",session:null,seed:null,adventurousness:0.5,avoid_recent:true,allow_seed_artist:true,message:null,metrics:{}});
+type Status = { state: string; session: number | null; seed: Seed | null; adventurousness: number; avoid_recent: boolean; allow_seed_artist: boolean; prefer_liked: boolean; message: string | null; metrics: Record<string, unknown> };
+export const [radioStatus, writeRadioStatus] = createSignal<Status>({state:"idle",session:null,seed:null,adventurousness:0.5,avoid_recent:true,allow_seed_artist:true,prefer_liked:true,message:null,metrics:{}});
 let statusRevision = 0;
 function setRadioStatus(status: Status) { statusRevision++; writeRadioStatus(status); }
 export async function startRadio(kind: string, id: string) {
@@ -24,9 +24,9 @@ export function RadioView(props: { search: () => void }) {
   let unlisten: (()=>void) | undefined, alive=true;
   onMount(() => {void S.guarded(async()=> {if(isTauri()){unlisten=await listen<Status>("radio_status",e=>setRadioStatus(e.payload));if(!alive)unlisten();}const revision=statusRevision;const status=await S.rpc<Status>("radio_snapshot");if(alive && revision===statusRevision)setRadioStatus(status);});});
   onCleanup(()=>{alive=false;unlisten?.();});
-  function preferences(a=radioStatus().adventurousness, avoid=radioStatus().avoid_recent, allow=radioStatus().allow_seed_artist) {
-    const before=radioStatus();setRadioStatus({...before,adventurousness:a,avoid_recent:avoid,allow_seed_artist:allow});
-    void S.rpc("radio_set_adventurousness",{value:a,avoidRecent:avoid,allowSeedArtist:allow}).catch(e=>{setRadioStatus(before);S.showError(e);});
+  function preferences(a=radioStatus().adventurousness, avoid=radioStatus().avoid_recent, allow=radioStatus().allow_seed_artist, liked=radioStatus().prefer_liked) {
+    const before=radioStatus();setRadioStatus({...before,adventurousness:a,avoid_recent:avoid,allow_seed_artist:allow,prefer_liked:liked});
+    void S.rpc("radio_set_adventurousness",{value:a,avoidRecent:avoid,allowSeedArtist:allow,preferLiked:liked}).catch(e=>{setRadioStatus(before);S.showError(e);});
   }
   const current=()=>S.playbackMode().mode==="local"?S.queue().current?.track:S.observedTrack();
   return <section class="radio-view">
@@ -40,10 +40,17 @@ export function RadioView(props: { search: () => void }) {
         <button onClick={props.search}>Search for a seed</button>
         <button disabled={radioStatus().state==="idle"} onClick={()=>void S.guarded(async()=>{await S.rpc("radio_stop");setRadioStatus(await S.rpc<Status>("radio_snapshot"));})}>Stop radio</button>
       </div>
+      <Show when={radioStatus().state!=="idle" && S.playbackMode().mode==="local" && S.queue().current?.radio_session_id!=null && S.queue().current?.radio_session_id===radioStatus().session}>
+        <div class="radio-actions" aria-label="Steer this station">
+          <button onClick={()=>void S.guarded(async()=>{await S.rpc("radio_steer",{action:"more"});S.setQueueNotice("Steering toward this song");})}>More like this</button>
+          <button onClick={()=>void S.guarded(async()=>{const artist=S.queue().current?.track.artists.split(", ")[0];await S.rpc("radio_steer",{action:"ban"});S.setQueueNotice(`No more ${artist} on this station`);})}>Not this artist</button>
+        </div>
+      </Show>
       <label class="radio-slider">Familiar <input aria-label="Radio adventurousness" type="range" min="0" max="1" step="0.25" value={radioStatus().adventurousness} onInput={e=>preferences(Number(e.currentTarget.value))}/> Adventurous</label>
       <div class="radio-toggles">
         <label><input type="checkbox" checked={radioStatus().avoid_recent} onChange={e=>preferences(undefined,e.currentTarget.checked)}/> Avoid recently played</label>
         <label><input type="checkbox" checked={radioStatus().allow_seed_artist} onChange={e=>preferences(undefined,undefined,e.currentTarget.checked)}/> Allow seed artist</label>
+        <label><input type="checkbox" checked={radioStatus().prefer_liked} onChange={e=>preferences(undefined,undefined,undefined,e.currentTarget.checked)}/> Favor liked songs</label>
       </div>
       <p class="muted">Preferences apply to the next refill. Stop keeps the current track and queued songs.</p>
       <p role="status" aria-live="polite">{radioStatus().state==="checking"?"Checking Radio availability…":radioStatus().state==="building"?"Building your next songs…":radioStatus().state==="ready"?"Radio ready":radioStatus().state==="error"?radioStatus().message:"Pick a track or artist, or use Ctrl+Enter in search."}</p>

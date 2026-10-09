@@ -164,6 +164,26 @@ impl Queue {
     pub fn mark_radio(&mut self, id: i64) {
         self.tag_radio_after(id, 0);
     }
+    pub fn start_radio(&mut self, seed: Option<Track>, tracks: Vec<Track>, id: i64) {
+        let shuffle = self.shuffle;
+        self.shuffle = false;
+        self.replace(seed.into_iter().chain(tracks).collect());
+        self.shuffle = shuffle;
+        self.mark_radio(id);
+    }
+    pub fn drop_radio_after(&mut self, keep: usize, matches: impl Fn(&Track) -> bool) {
+        let drop: std::collections::HashSet<_> = self
+            .upcoming
+            .iter()
+            .filter(|e| e.radio_session_id.is_some() && !e.queued)
+            .skip(keep)
+            .filter(|e| matches(&e.track))
+            .map(|e| e.key)
+            .collect();
+        for key in drop {
+            self.remove(key);
+        }
+    }
     pub fn append_radio(&mut self, tracks: Vec<Track>, id: i64) {
         let key = self.next_key;
         self.append(tracks, false);
@@ -325,7 +345,7 @@ impl Queue {
             self.window_cursor = i;
             return true;
         }
-        if self.dirty {
+        if self.needs_reissue() {
             self.advance();
             self.window_cursor = i;
             return true;
@@ -340,6 +360,26 @@ impl Queue {
         }
         self.window_cursor = i;
         true
+    }
+    pub fn window_stale(&self) -> bool {
+        let Some(sent) = self
+            .window
+            .get(self.window_cursor..)
+            .filter(|w| !w.is_empty())
+        else {
+            return true;
+        };
+        let wanted: Vec<_> = self
+            .current
+            .iter()
+            .chain(&self.upcoming)
+            .take(sent.len())
+            .map(|e| e.key)
+            .collect();
+        sent.len() != wanted.len() || sent.iter().zip(&wanted).any(|(e, key)| e.key != *key)
+    }
+    pub fn needs_reissue(&self) -> bool {
+        self.dirty && self.window_stale()
     }
     pub fn needs_refill(&self) -> bool {
         self.window.len().saturating_sub(self.window_cursor + 1) <= 3
@@ -446,6 +486,47 @@ mod tests {
         assert_eq!(empty.current.as_ref().unwrap().track.id, "first");
         assert_eq!(empty.current.as_ref().unwrap().radio_session_id, Some(7));
     }
+    #[test]
+    fn radio_station_plays_its_seed_track_first() {
+        let mut q = Queue {
+            shuffle: true,
+            ..Queue::default()
+        };
+        q.start_radio(Some(tracks(1).remove(0)), tracks(6).split_off(1), 3);
+        let current = q.current.as_ref().unwrap();
+        assert_eq!(current.track.id, format!("{:022}", 0));
+        assert_eq!(current.radio_session_id, Some(3));
+        assert_eq!(q.upcoming.len(), 5);
+        assert!(q.upcoming.iter().all(|e| e.radio_session_id == Some(3)));
+        assert_eq!(
+            q.upcoming
+                .iter()
+                .map(|e| e.track.id.clone())
+                .collect::<Vec<_>>(),
+            (1..6).map(|i| format!("{i:022}")).collect::<Vec<_>>()
+        );
+        assert!(q.shuffle);
+        q.enqueue(vec![Track {
+            id: "mine".into(),
+            ..Default::default()
+        }]);
+        q.drop_radio_after(2, |_| true);
+        assert_eq!(
+            q.upcoming
+                .iter()
+                .map(|e| e.track.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mine", &format!("{:022}", 1), &format!("{:022}", 2)]
+        );
+        assert_eq!(q.source.as_deref(), Some("radio"));
+        let mut artist = Queue::default();
+        artist.start_radio(None, tracks(3), 4);
+        assert_eq!(
+            artist.current.as_ref().unwrap().track.id,
+            format!("{:022}", 0)
+        );
+        assert_eq!(artist.upcoming.len(), 2);
+    }
     fn tracks(n: usize) -> Vec<Track> {
         (0..n)
             .map(|i| Track {
@@ -469,6 +550,21 @@ mod tests {
         q.build_window();
         assert!(!q.dirty);
         assert_eq!(q.window[1].track.id, sent[1].track.id);
+    }
+    #[test]
+    fn edits_beyond_the_window_do_not_restart_playback() {
+        let mut q = Queue::default();
+        q.replace(tracks(40));
+        q.build_window();
+        let sent = q.window.clone();
+        q.remove(q.upcoming[30].key);
+        q.append(tracks(2), false);
+        assert!(q.dirty && !q.needs_reissue());
+        assert!(q.observe(&sent[1].track.id, false));
+        assert_eq!(q.current.as_ref().unwrap().key, sent[1].key);
+        assert!(!q.needs_reissue());
+        q.remove(q.upcoming[3].key);
+        assert!(q.needs_reissue());
     }
     #[test]
     fn shuffle_restore_respects_removal_and_insert() {

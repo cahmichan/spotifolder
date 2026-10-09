@@ -97,6 +97,25 @@ impl Db {
     pub fn tracks(&self, tracks: Vec<Track>) -> Result<(), String> {
         self.write(move|c|{let tx=c.transaction()?;for t in tracks {tx.execute("INSERT INTO track VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(id) DO UPDATE SET name=excluded.name,norm_title=excluded.norm_title,artists_display=excluded.artists_display,primary_artist_id=excluded.primary_artist_id,album_id=excluded.album_id,album_name=excluded.album_name,image_url=excluded.image_url,duration_ms=excluded.duration_ms,isrc=excluded.isrc,fetched_at=excluded.fetched_at",params![t.id,t.name,crate::radio::normalize::normalize(&t.name),t.artists,t.artist_id,t.album_id,t.album,t.image,t.duration_ms,t.isrc,crate::lastfm::now_ms()])?;}tx.commit()})
     }
+    pub fn track(&self, id: &str) -> Result<Option<Track>, String> {
+        self.read(|c| {
+            use rusqlite::OptionalExtension;
+            c.query_row("SELECT id,name,artists_display,primary_artist_id,album_id,album_name,image_url,duration_ms,isrc FROM track WHERE id=?", [id], |r| {
+                Ok(Track {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    artists: r.get(2)?,
+                    artist_id: r.get(3)?,
+                    album_id: r.get(4)?,
+                    album: r.get(5)?,
+                    image: r.get(6)?,
+                    duration_ms: r.get::<_, Option<u64>>(7)?.unwrap_or(0),
+                    isrc: r.get(8)?,
+                })
+            })
+            .optional()
+        })
+    }
     pub fn liked(&self, id: &str) -> Result<bool, String> {
         self.read(|c| {
             c.query_row(
