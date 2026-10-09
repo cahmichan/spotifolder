@@ -34,6 +34,7 @@ struct State {
     media_enabled: Mutex<bool>,
     windows_notice: Mutex<Option<String>>,
     undo: Mutex<Option<Queue>>,
+    mini: Mutex<Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>, bool)>>,
 }
 #[derive(Clone, serde::Deserialize)]
 struct PlayerState {
@@ -673,6 +674,45 @@ fn windows_preference(
     }
     *s.windows_notice.lock().unwrap() = None;
     windows_preferences(s)
+}
+#[tauri::command]
+fn mini_player(enabled: bool, window: tauri::WebviewWindow, s: tauri::State<State>) -> Result<bool> {
+    set_mini(&window, &s, enabled).map_err(|_| AppError::from("Cannot resize the window"))?;
+    Ok(s.mini.lock().unwrap().is_some())
+}
+fn set_mini(window: &tauri::WebviewWindow, s: &State, enabled: bool) -> tauri::Result<()> {
+    let mut mini = s.mini.lock().unwrap();
+    if enabled == mini.is_some() {
+        return Ok(());
+    }
+    if enabled {
+        if window.is_fullscreen()? {
+            window.set_fullscreen(false)?;
+        }
+        let maximized = window.is_maximized()?;
+        if maximized {
+            window.unmaximize()?;
+        }
+        *mini = Some((window.outer_position()?, window.inner_size()?, maximized));
+        window.set_decorations(false)?;
+        window.set_min_size(Some(tauri::LogicalSize::new(300., 80.)))?;
+        window.set_size(tauri::LogicalSize::new(360., 96.))?;
+        window.set_resizable(false)?;
+        window.set_maximizable(false)?;
+        window.set_always_on_top(true)?;
+    } else if let Some((position, size, maximized)) = mini.take() {
+        window.set_always_on_top(false)?;
+        window.set_resizable(true)?;
+        window.set_maximizable(true)?;
+        window.set_decorations(true)?;
+        window.set_min_size(Some(tauri::LogicalSize::new(820., 560.)))?;
+        window.set_size(size)?;
+        window.set_position(position)?;
+        if maximized {
+            window.maximize()?;
+        }
+    }
+    Ok(())
 }
 #[tauri::command]
 fn history(s: tauri::State<State>) -> Result<serde_json::Value> {
@@ -1425,10 +1465,20 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(move |app| setup(app, started, epoch, offline))
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Resized(_) = event {
-                if let Some(view) = window.app_handle().get_webview_window(window.label()) {
-                    low_memory(&view, view.is_minimized().unwrap_or(false));
+            let Some(view) = window.app_handle().get_webview_window(window.label()) else {
+                return;
+            };
+            match event {
+                tauri::WindowEvent::Resized(_) => low_memory(&view, view.is_minimized().unwrap_or(false)),
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let s = view.state::<State>();
+                    if s.mini.lock().unwrap().is_some() {
+                        api.prevent_close();
+                        let _ = set_mini(&view, &s, false);
+                        let _ = view.close();
+                    }
                 }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1472,7 +1522,8 @@ pub fn run() {
             radio_stop,
             radio_snapshot,
             windows_preferences,
-            windows_preference
+            windows_preference,
+            mini_player
         ])
         .build(tauri::generate_context!())
         .expect("Spotifolder startup failed");
@@ -1510,6 +1561,7 @@ fn setup(
         media_enabled: Mutex::new(false),
         windows_notice: Mutex::new(None),
         undo: Mutex::new(None),
+        mini: Mutex::new(None),
         radio: Mutex::new(radio_session(&db)?),
         radio_provider: tokio::sync::Mutex::new(spotifolder_core::lastfm::LastFm::production(
             db.clone(),
