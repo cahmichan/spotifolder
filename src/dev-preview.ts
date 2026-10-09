@@ -87,7 +87,7 @@ export async function readFixture(
         subtitle: e.track.artists,
         track: e.track,
       }));
-  if (command === "radio_snapshot") return { state:"idle",session:null,seed:null,adventurousness:0.5,avoid_recent:true,allow_seed_artist:true,message:null,metrics:{} };
+  if (command === "radio_snapshot") return { state:"idle",session:null,seed:null,adventurousness:0.5,avoid_recent:true,allow_seed_artist:true,prefer_liked:true,message:null,metrics:{} };
   if (command === "windows_preferences") return {media_keys:false,start_with_windows:false,notice:null};
   if (command === "local_search") return matches();
   if (command === "search") {
