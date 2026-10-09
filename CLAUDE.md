@@ -14,7 +14,7 @@ node --test tests/*.test.ts                              # frontend tests (Node 
 cargo test --manifest-path src-tauri/Cargo.toml --lib    # Rust tests
 npx tsc --noEmit                                         # typecheck
 cargo check --manifest-path src-tauri/Cargo.toml         # Rust check (core lib + helper bins, no Tauri)
-cargo check --manifest-path src-tauri/Cargo.toml --features desktop   # include the Tauri app
+cargo check --manifest-path src-tauri/Cargo.toml --features desktop   # include the Tauri app (Windows only; fails on Linux, skip in cloud)
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 npm run build                                            # tsc --noEmit && vite build -> dist/
 npm run release                                          # Windows exe: tauri build --features desktop --no-bundle (LOCAL ONLY)
