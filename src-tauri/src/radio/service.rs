@@ -30,6 +30,7 @@ pub struct Status {
     pub adventurousness: f64,
     pub avoid_recent: bool,
     pub allow_seed_artist: bool,
+    pub prefer_liked: bool,
     pub message: Option<String>,
     pub metrics: serde_json::Value,
 }
@@ -42,6 +43,7 @@ impl Default for Status {
             adventurousness: 0.5,
             avoid_recent: true,
             allow_seed_artist: true,
+            prefer_liked: true,
             message: None,
             metrics: serde_json::json!({}),
         }
@@ -163,6 +165,7 @@ pub async fn artist_opener(
     None
 }
 const MIN_BATCH: usize = 5;
+pub const LIKED_BOOST: f64 = 1.5;
 pub struct Batch {
     pub tracks: Vec<Track>,
     pub resolved: Vec<Resolved>,
@@ -194,6 +197,7 @@ pub struct BuildInput<'a> {
     pub adventurousness: f64,
     pub avoid_recent: bool,
     pub allow_seed_artist: bool,
+    pub prefer_liked: bool,
     pub seen: &'a HashSet<String>,
     pub recent: &'a [Resolved],
     pub session: Option<i64>,
@@ -239,6 +243,7 @@ async fn build_once(
         adventurousness: a,
         avoid_recent,
         allow_seed_artist,
+        prefer_liked,
         seen,
         recent,
         session,
@@ -322,6 +327,11 @@ async fn build_once(
         .filter(|s| s.5)
         .map(|s| format!("{}|{}", normalize(&s.2), normalize(&s.1)))
         .collect();
+    let liked: HashSet<_> = signals
+        .iter()
+        .filter(|s| s.4)
+        .map(|s| format!("{}|{}", normalize(&s.2), normalize(&s.1)))
+        .collect();
     let excluded: HashSet<_> = signals
         .iter()
         .filter(|s| {
@@ -344,9 +354,15 @@ async fn build_once(
             0.
         };
         let k = known.contains(&normalize(&c.artist));
-        let u = !played.contains(&format!("{}|{}", normalize(&c.artist), normalize(&c.title)));
+        let key = format!("{}|{}", normalize(&c.artist), normalize(&c.title));
+        let u = !played.contains(&key);
         c.score = super::score::v1_score(c.similarity, pop, k, u, a)
-            * 0.5f64.powi(skips.get(&normalize(&c.artist)).copied().unwrap_or(0) as i32);
+            * 0.5f64.powi(skips.get(&normalize(&c.artist)).copied().unwrap_or(0) as i32)
+            * if prefer_liked && liked.contains(&key) {
+                LIKED_BOOST
+            } else {
+                1.
+            };
     }
     pool.sort_by(|a, b| {
         b.score
@@ -672,6 +688,7 @@ mod tests {
                 adventurousness: 0.5,
                 avoid_recent: true,
                 allow_seed_artist: false,
+                prefer_liked: true,
                 seen: &seen,
                 recent: &recent,
                 session: None,
@@ -697,6 +714,7 @@ mod tests {
                 adventurousness: 0.5,
                 avoid_recent: true,
                 allow_seed_artist: false,
+                prefer_liked: true,
                 seen: &seen,
                 recent: &recent,
                 session: Some(1),
@@ -729,6 +747,7 @@ mod tests {
                 adventurousness: 0.5,
                 avoid_recent: true,
                 allow_seed_artist: false,
+                prefer_liked: true,
                 seen: &HashSet::new(),
                 recent: &[],
                 session: Some(1),
@@ -762,6 +781,7 @@ mod tests {
                 adventurousness: 0.5,
                 avoid_recent: true,
                 allow_seed_artist: false,
+                prefer_liked: true,
                 seen: &seen,
                 recent: &recent,
                 session: None,
