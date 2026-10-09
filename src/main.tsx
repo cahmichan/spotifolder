@@ -30,6 +30,7 @@ import { WindowsSettings } from "./windows-settings";
 import { addToQueue } from "./queue-actions";
 import { toggleFullscreen, exitFullscreen } from "./window-controls";
 import { sleepDue, sleepFrom, type Sleep } from "./sleep";
+import { Icon, type IconName } from "./icons";
 type History = {
   id: number;
   name: string;
@@ -99,37 +100,40 @@ function TrackList(props: {
                     playSelected();
                   }}
                 >
-                  <span>{item.index + 1}</span>
+                  <span class="index">{item.index + 1}</span>
                   <div class="track-name">
                     <strong>{entry().track.name}<Show when={entry().queued}><small class="queued-tag">Queued</small></Show></strong>
                     <span>{entry().track.artists}</span>
                   </div>
                   <span class="album-name">{entry().track.album}</span>
-                  <span>{S.formatTime(entry().track.duration_ms)}</span>
+                  <span class="time">{S.formatTime(entry().track.duration_ms)}</span>
                   <div class="row-actions">
                     <button
                       aria-label={`Move ${entry().track.name} to top`}
+                      title="Move to top"
                       onClick={() => void action("top", entry().key)}
                     >
-                      ⤒
+                      <Icon name="top" size={15} />
                     </button>
                     <button
                       aria-label={`Move ${entry().track.name} up`}
+                      title="Move up"
                       onClick={() => void action("move", entry().key, -1)}
                     >
-                      ↑
+                      <Icon name="up" size={15} />
                     </button>
                     <button
                       aria-label={`Move ${entry().track.name} down`}
+                      title="Move down"
                       onClick={() => void action("move", entry().key, 1)}
                     >
-                      ↓
+                      <Icon name="down" size={15} />
                     </button>
                     <button
                       aria-label={`Remove ${entry().track.name}`}
                       onClick={() => void action("remove", entry().key)}
                     >
-                      ×
+                      <Icon name="x" size={15} />
                     </button>
                   </div>
                 </div>
@@ -151,6 +155,22 @@ function TrackList(props: {
     </div>
   );
 }
+const shortcuts = [
+  ["Space", "Play / pause"],
+  ["Ctrl ← →", "Previous / next"],
+  ["Shift ← →", "Seek 10 seconds"],
+  ["Ctrl ↑ ↓", "Volume"],
+  ["Ctrl S", "Shuffle"],
+  ["Ctrl T", "Repeat"],
+  ["Ctrl K", "Search"],
+  ["Ctrl L", "Library"],
+  ["Ctrl Q", "Queue"],
+  ["Ctrl R", "Radio"],
+  ["Ctrl N", "Now Playing"],
+  ["Enter", "Play selected"],
+  ["Delete", "Remove from queue"],
+  ["Alt ↑ ↓", "Reorder queue"],
+];
 function App() {
   const [filter, setFilter] = createSignal("");
   const [input, setInput] = createSignal("");
@@ -177,6 +197,16 @@ function App() {
         })
         .catch(() => {});
   });
+  const titles: Record<string, string> = {
+    now: "Now Playing",
+    library: "Library",
+    queue: "Queue",
+    radio: "Radio",
+    history: "History",
+    settings: "Settings",
+  };
+  const viewTitle = () => titles[S.view()] ?? "";
+  const art = () => largeArt() ?? current()?.image ?? null;
   const [renew, setRenew] = createSignal(false);
   const [renewalDays, setRenewalDays] = createSignal<number | null>(null);
   const [loginPending, setLoginPending] = createSignal(false);
@@ -549,28 +579,31 @@ function App() {
   return (
     <div class="app">
       <aside>
-        <div class="brand">
-          spotifolder<span>YOUR MUSIC, IN ORDER</span>
-        </div>
+        <div class="brand">spotifolder</div>
+        <button class="search-trigger" onClick={() => openSearch()}>
+          <Icon name="search" size={16} />
+          Search
+          <kbd>Ctrl K</kbd>
+        </button>
         <nav>
-          <button onClick={() => openSearch()}>
-            ⌕ Search <kbd>Ctrl K</kbd>
-          </button>
           <For
-            each={[
-              ["library", "◫", "Library"],
-              ["queue", "≡", "Queue"],
-              ["radio", "◉", "Radio"],
-              ["history", "◷", "History"],
-              ["now", "♪", "Now Playing"],
-            ]}
+            each={
+              [
+                ["now", "disc", "Now Playing"],
+                ["library", "library", "Library"],
+                ["queue", "queue", "Queue"],
+                ["radio", "radio", "Radio"],
+                ["history", "history", "History"],
+              ] as [string, IconName, string][]
+            }
           >
             {([id, icon, label]) => (
               <button
                 classList={{ chosen: S.view() === id }}
+                aria-current={S.view() === id ? "page" : undefined}
                 onClick={() => S.navigate(id)}
               >
-                <span>{icon}</span>
+                <Icon name={icon} />
                 {label}
                 <Show when={id === "queue" && S.queue().upcoming.length}>
                   <small>{S.queue().upcoming.length}</small>
@@ -580,10 +613,16 @@ function App() {
           </For>
         </nav>
         <div class="rail-bottom">
-          <button onClick={() => S.navigate("settings")}>⚙ Settings</button>
-          <div class="connection">
+          <button
+            classList={{ chosen: S.view() === "settings" }}
+            onClick={() => S.navigate("settings")}
+          >
+            <Icon name="settings" />
+            Settings
+          </button>
+          <div class="connection" title={S.status()}>
             <i classList={{ online: S.ready() }} />
-            {S.status()}
+            <span>{S.status()}</span>
           </div>
         </div>
       </aside>
@@ -596,28 +635,26 @@ function App() {
             </button>
           </div>
         </Show>
-        <header>
-          <div>
-            <span class="eyebrow">YOUR SPACE TO LISTEN</span>
-            <h1>{S.view()[0].toUpperCase() + S.view().slice(1)}</h1>
-          </div>
+        <header classList={{ hidden: ["now", "collection", "artist"].includes(S.view()) }}>
+          <h1>{viewTitle()}</h1>
           <button
-            class="paste-button"
+            class="ghost paste-button"
             onClick={() => {
               setPalette(true);
               queueMicrotask(() => paste.focus());
             }}
           >
-            ＋ Add links
+            <Icon name="link" size={15} />
+            Add links
           </button>
         </header>
-        <Show when={undoLabel()}><div class="notice queue-notice" role="status">{undoLabel()}<button onClick={()=>void action("undo")}>Undo</button><button aria-label="Dismiss undo notification" onClick={()=>setUndoLabel("")}>×</button></div></Show>
-        <Show when={S.queueNotice()}><div class="notice queue-notice" role="status">{S.queueNotice()}<button onClick={()=>{S.setQueueNotice("");S.navigate("queue");setPalette(false);setSearchPalette(false);}}>View queue</button><button aria-label="Dismiss queue notification" onClick={()=>S.setQueueNotice("")}>×</button></div></Show>
+        <Show when={undoLabel()}><div class="notice queue-notice" role="status">{undoLabel()}<button onClick={()=>void action("undo")}>Undo</button><button class="icon-button" aria-label="Dismiss undo notification" onClick={()=>setUndoLabel("")}><Icon name="x" size={14} /></button></div></Show>
+        <Show when={S.queueNotice()}><div class="notice queue-notice" role="status">{S.queueNotice()}<button onClick={()=>{S.setQueueNotice("");S.navigate("queue");setPalette(false);setSearchPalette(false);}}>View queue</button><button class="icon-button" aria-label="Dismiss queue notification" onClick={()=>S.setQueueNotice("")}><Icon name="x" size={14} /></button></div></Show>
         <Show when={S.error()}>
           <div class="notice error" role="alert">
             {S.error()}
-            <button aria-label="Dismiss error" onClick={() => S.setError("")}>
-              ×
+            <button class="icon-button" aria-label="Dismiss error" onClick={() => S.setError("")}>
+              <Icon name="x" size={14} />
             </button>
           </div>
         </Show>
@@ -674,24 +711,50 @@ function App() {
             <Show
               when={current()}
               fallback={
-                <div class="empty">Choose a song to start listening.</div>
+                <div class="empty">
+                  <Icon name="disc" size={28} />
+                  <h3>Nothing playing</h3>
+                  <p>Pick something from your library or search with Ctrl K.</p>
+                </div>
               }
             >
-              <img
-                src={largeArt() ?? current()?.image ?? ""}
-                alt="Album artwork"
+              <div
+                class="ambient"
+                style={{ "background-image": art() ? `url("${art()}")` : "none" }}
               />
-              <span class="eyebrow">
-                {S.active() && !S.paused() ? "NOW PLAYING" : "YOUR QUEUE"}
-              </span>
-              <h2>{current()?.name}</h2>
-              <p>
-                {current()?.artists} · {current()?.album}
-              </p>
-              <button onClick={() => void S.guarded(player.toggle)}>
-                {S.paused() ? "▶ Play" : "Ⅱ Pause"}
-              </button>
-              <button onClick={() => S.navigate("queue")}>View queue</button>
+              <Show
+                when={art()}
+                fallback={
+                  <div class="now-art art-placeholder">
+                    <Icon name="music" size={64} />
+                  </div>
+                }
+              >
+                <img class="now-art" src={art()!} alt="Album artwork" />
+              </Show>
+              <div class="now-meta">
+                <span class="eyebrow">
+                  {S.active() && !S.paused() ? "Now playing" : "Up next"}
+                </span>
+                <h2>{current()?.name}</h2>
+                <p>
+                  {current()?.artists}
+                  <Show when={current()?.album}> · {current()?.album}</Show>
+                </p>
+              </div>
+              <div class="now-actions">
+                <button
+                  class="primary"
+                  disabled={!S.ready()}
+                  onClick={() => void S.guarded(player.toggle)}
+                >
+                  <Icon name={S.paused() ? "play" : "pause"} size={15} />
+                  {S.paused() ? "Play" : "Pause"}
+                </button>
+                <button class="ghost" onClick={() => S.navigate("queue")}>
+                  View queue
+                </button>
+              </div>
             </Show>
           </section>
         </Show>
@@ -717,6 +780,7 @@ function App() {
                   onInput={(e) => setFilter(e.currentTarget.value)}
                 />
                 <button
+                  class="ghost"
                   disabled={!S.queue().upcoming.length}
                   onClick={() => void action("clear")}
                 >
@@ -726,22 +790,30 @@ function App() {
             </div>
             <Show when={current()}>
               <div class="current-row">
-                <span class="playing-dot">●</span>
+                <Show
+                  when={current()?.image}
+                  fallback={<div class="art-placeholder"><Icon name="music" size={16} /></div>}
+                >
+                  <img src={current()!.image!} alt="" />
+                </Show>
                 <div>
                   <strong>{current()?.name}</strong>
                   <span>{current()?.artists}</span>
                 </div>
-                <small>
-                  {S.active() && !S.paused() ? "NOW PLAYING" : "QUEUED"}
+                <small classList={{ live: S.active() && !S.paused() }}>
+                  <Show when={S.active() && !S.paused()} fallback="Current">
+                    <span class="bars" aria-hidden="true"><i /><i /><i /></span>
+                    Playing
+                  </Show>
                 </small>
               </div>
             </Show>
             <div class="columns">
               <span>#</span>
-              <span>Title / artist</span>
+              <span>Title</span>
               <span>Album</span>
-              <span>Time</span>
-              <span>Order</span>
+              <span class="time">Time</span>
+              <span />
             </div>
             <TrackList
               rows={rows()}
@@ -760,7 +832,6 @@ function App() {
         </Show>
         <Show when={S.view() === "history"}>
           <section class="history">
-            <h2>Recent listening</h2>
             <p>
               Completed songs, skips and stopped sessions are stored on this
               computer.
@@ -784,6 +855,7 @@ function App() {
               </div>
             </Show>
             <button
+              class="ghost"
               onClick={() =>
                 void S.guarded(async () => setHistory(await S.rpc("history")))
               }
@@ -814,17 +886,19 @@ function App() {
               Sign out
             </button>
             <h3>Keyboard shortcuts</h3>
+            <dl class="shortcuts">
+              <For each={shortcuts}>
+                {([keys, label]) => (
+                  <>
+                    <dt>{label}</dt>
+                    <dd>
+                      <For each={keys.split(" ")}>{(k) => <kbd>{k}</kbd>}</For>
+                    </dd>
+                  </>
+                )}
+              </For>
+            </dl>
             <WindowsSettings />
-            <p>
-              Space play/pause · Ctrl ← / → previous/next · Shift ← / → seek 10
-              seconds
-              <br />
-              Ctrl ↑ / ↓ volume · Ctrl S shuffle · Ctrl T repeat
-              <br />
-              Ctrl L library · Ctrl Q queue · Ctrl R radio · Ctrl K search
-              <br />↑ / ↓ select · Enter play selected · Delete remove · Alt ↑ /
-              ↓ reorder
-            </p>
             <p class="muted">
               Library, search and song / artist radio.
             </p>
@@ -833,15 +907,18 @@ function App() {
       </main>
       <div class="now-playing">
         <div class="now-track">
-          <Show
-            when={current()?.image}
-            fallback={<div class="art-placeholder">♪</div>}
+          <button
+            class="now-thumb"
+            aria-label="Open Now Playing"
+            onClick={() => S.navigate("now")}
           >
-            <img
-              src={largeArt() ?? current()?.image ?? ""}
-              alt="Album artwork"
-            />
-          </Show>
+            <Show
+              when={art()}
+              fallback={<div class="art-placeholder"><Icon name="music" size={20} /></div>}
+            >
+              <img src={art()!} alt="" />
+            </Show>
+          </button>
           <div>
             <button
               class="track-link"
@@ -850,35 +927,40 @@ function App() {
                 void S.guarded(() => S.rpc("open_track", { id: current()!.id }))
               }
             >
-              {current()?.name ?? "Nothing playing yet"}
+              {current()?.name ?? "Nothing playing"}
             </button>
-            <span>{current()?.artists ?? "Pick your first song"}</span>
+            <span>{current()?.artists ?? "Pick a song to begin"}</span>
           </div>
           <button
+            class="icon-button like"
             classList={{ enabled: S.liked() }}
             disabled={!current() || !S.signedIn()}
             aria-label={S.liked() ? "Remove from liked songs" : "Like song"}
             onClick={() => void like()}
           >
-            {S.liked() ? "♥" : "♡"}
+            <Icon name={S.liked() ? "heartFilled" : "heart"} size={17} />
           </button>
         </div>
         <div class="transport">
-          <div>
+          <div class="transport-buttons">
             <button
+              class="icon-button"
               classList={{ enabled: S.queue().shuffle }}
               aria-label="Shuffle"
+              aria-pressed={S.queue().shuffle}
+              title="Shuffle · Ctrl S"
               disabled={playbackMode().mode !== "local"}
               onClick={() => void action("shuffle")}
             >
-              ⤨
+              <Icon name="shuffle" size={16} />
             </button>
             <button
+              class="icon-button"
               aria-label="Previous track"
               disabled={!S.active()}
               onClick={() => void S.guarded(() => player.step("previous"))}
             >
-              ❮
+              <Icon name="prev" size={18} />
             </button>
             <button
               class="play-button"
@@ -886,22 +968,28 @@ function App() {
               disabled={!current() || !S.ready()}
               onClick={() => void S.guarded(player.toggle)}
             >
-              {S.paused() ? "▶" : "Ⅱ"}
+              <Icon name={S.paused() ? "play" : "pause"} size={16} />
             </button>
             <button
+              class="icon-button"
               aria-label="Next track"
               disabled={!S.active()}
               onClick={() => void S.guarded(() => player.step("next"))}
             >
-              ❯
+              <Icon name="next" size={18} />
             </button>
             <button
+              class="icon-button repeat"
               classList={{ enabled: S.queue().repeat !== "off" }}
               aria-label={`Repeat ${S.queue().repeat}`}
+              title="Repeat · Ctrl T"
               disabled={playbackMode().mode !== "local"}
               onClick={() => void action("repeat")}
             >
-              {S.queue().repeat === "one" ? "↻₁" : "↻"}
+              <Icon name="repeat" size={16} />
+              <Show when={S.queue().repeat === "one"}>
+                <b>1</b>
+              </Show>
             </button>
           </div>
           <div class="progress">
@@ -912,6 +1000,9 @@ function App() {
               min={0}
               max={current()?.duration_ms || 1}
               value={scrub() ?? S.position()}
+              style={{
+                "--fill": `${(100 * (scrub() ?? S.position())) / (current()?.duration_ms || 1)}%`,
+              }}
               disabled={!S.active()}
               onInput={(e) => setScrub(Number(e.currentTarget.value))}
               onChange={(e) => {
@@ -924,29 +1015,32 @@ function App() {
           </div>
         </div>
         <div class="volume">
-          <select
-            aria-label="Sleep timer"
-            title="Sleep timer"
-            value={sleepChoice()}
-            onChange={(e) => {
-              const choice = e.currentTarget.value;
-              setSleepChoice(choice);
-              setSleep(sleepFrom(choice, Date.now(), S.observedTrack()?.id ?? null));
-            }}
-          >
-            <option value="off">Sleep: off</option>
-            <option value="track">End of track</option>
-            <option value="15">15 min</option>
-            <option value="30">30 min</option>
-            <option value="60">60 min</option>
-          </select>
+          <label class="sleep" classList={{ enabled: sleepChoice() !== "off" }} title="Sleep timer">
+            <Icon name="moon" size={15} />
+            <select
+              aria-label="Sleep timer"
+              value={sleepChoice()}
+              onChange={(e) => {
+                const choice = e.currentTarget.value;
+                setSleepChoice(choice);
+                setSleep(sleepFrom(choice, Date.now(), S.observedTrack()?.id ?? null));
+              }}
+            >
+              <option value="off">Sleep off</option>
+              <option value="track">End of track</option>
+              <option value="15">15 min</option>
+              <option value="30">30 min</option>
+              <option value="60">60 min</option>
+            </select>
+          </label>
           <button
+            class="icon-button"
             onClick={() =>
               void S.guarded(() => player.changeVolume(S.volume() ? 0 : 0.5))
             }
-            aria-label="Mute"
+            aria-label={S.volume() ? "Mute" : "Unmute"}
           >
-            {S.volume() ? "◖))" : "◖×"}
+            <Icon name={S.volume() ? "volume" : "mute"} size={17} />
           </button>
           <input
             aria-label="Volume"
@@ -955,6 +1049,7 @@ function App() {
             max={1}
             step={0.01}
             value={S.volume()}
+            style={{ "--fill": `${S.volume() * 100}%` }}
             onInput={(e) => S.setVolume(Number(e.currentTarget.value))}
             onChange={(e) =>
               void S.guarded(() =>
@@ -978,13 +1073,12 @@ function App() {
             aria-labelledby="add-title"
           >
             <button
-              class="close"
+              class="close icon-button"
               aria-label="Close"
               onClick={() => setPalette(false)}
             >
-              ×
+              <Icon name="x" size={16} />
             </button>
-            <span class="eyebrow">BRING YOUR MUSIC</span>
             <h2 id="add-title">Add to your queue</h2>
             <p>
               Paste Spotify track links, one per line, or a single album link.
@@ -998,12 +1092,14 @@ function App() {
             />
             <div class="modal-actions">
               <button
+                class="ghost"
                 disabled={S.busy() || !S.signedIn()}
                 onClick={() => void load("enqueue")}
               >
                 Add to queue
               </button>
               <button
+                class="ghost"
                 disabled={S.busy() || !S.signedIn()}
                 onClick={() => void load("next")}
               >
