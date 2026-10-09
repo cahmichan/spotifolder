@@ -21,6 +21,8 @@ const paths: Record<string, () => JSX.Element> = {
   volume: () => <><path d="M11 5 6 9H2v6h4l5 4z" fill="currentColor" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path d="M19 5a10 10 0 0 1 0 14" /></>,
   mute: () => <><path d="M11 5 6 9H2v6h4l5 4z" fill="currentColor" /><path d="m22 9-6 6" /><path d="m16 9 6 6" /></>,
   moon: () => <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />,
+  mini: () => <><rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="12" width="6" height="4" rx="1" fill="currentColor" /></>,
+  expand: () => <><path d="M14 4h6v6" /><path d="m20 4-7 7" /><path d="M10 20H4v-6" /><path d="m4 20 7-7" /></>,
   link: () => <><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" /><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></>,
 };
 

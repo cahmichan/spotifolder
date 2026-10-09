@@ -94,6 +94,13 @@ impl Db {
         let value = value.to_string();
         self.write(move|c|{c.execute("INSERT INTO setting VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value])?;Ok(())})
     }
+    pub fn unset(&self, key: &str) -> Result<(), String> {
+        let key = key.to_string();
+        self.write(move |c| {
+            c.execute("DELETE FROM setting WHERE key=?", [key])?;
+            Ok(())
+        })
+    }
     pub fn tracks(&self, tracks: Vec<Track>) -> Result<(), String> {
         self.write(move|c|{let tx=c.transaction()?;for t in tracks {tx.execute("INSERT INTO track VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(id) DO UPDATE SET name=excluded.name,norm_title=excluded.norm_title,artists_display=excluded.artists_display,primary_artist_id=excluded.primary_artist_id,album_id=excluded.album_id,album_name=excluded.album_name,image_url=excluded.image_url,duration_ms=excluded.duration_ms,isrc=excluded.isrc,fetched_at=excluded.fetched_at",params![t.id,t.name,crate::radio::normalize::normalize(&t.name),t.artists,t.artist_id,t.album_id,t.album,t.image,t.duration_ms,t.isrc,crate::lastfm::now_ms()])?;}tx.commit()})
     }

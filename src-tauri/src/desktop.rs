@@ -35,7 +35,9 @@ struct State {
     close_to_tray: Mutex<bool>,
     windows_notice: Mutex<Option<String>>,
     undo: Mutex<Option<Queue>>,
+    mini: Mutex<Option<Bounds>>,
 }
+type Bounds = (tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>, bool);
 #[derive(Clone, serde::Deserialize)]
 struct PlayerState {
     track: Track,
@@ -681,7 +683,12 @@ fn set_tray(app: &tauri::AppHandle, enabled: bool) -> Result<()> {
                 let _ = app.emit("media_action", event.id().as_ref());
             }
             "show" => show_main(app),
-            "quit" => app.exit(0),
+            "quit" => {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = set_mini(&w, &app.state::<State>(), false);
+                }
+                app.exit(0)
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -745,6 +752,49 @@ fn windows_preference(
     }
     *s.windows_notice.lock().unwrap() = None;
     windows_preferences(s)
+}
+#[tauri::command]
+fn mini_player(
+    enabled: bool,
+    window: tauri::WebviewWindow,
+    s: tauri::State<State>,
+) -> Result<bool> {
+    set_mini(&window, &s, enabled).map_err(|_| AppError::from("Cannot resize the window"))?;
+    Ok(s.mini.lock().unwrap().is_some())
+}
+fn set_mini(window: &tauri::WebviewWindow, s: &State, enabled: bool) -> tauri::Result<()> {
+    let mut mini = s.mini.lock().unwrap();
+    if enabled == mini.is_some() {
+        return Ok(());
+    }
+    if enabled {
+        if window.is_fullscreen()? {
+            window.set_fullscreen(false)?;
+        }
+        let maximized = window.is_maximized()?;
+        if maximized {
+            window.unmaximize()?;
+        }
+        *mini = Some((window.outer_position()?, window.inner_size()?, maximized));
+        window.set_decorations(false)?;
+        window.set_min_size(Some(tauri::LogicalSize::new(300., 80.)))?;
+        window.set_size(tauri::LogicalSize::new(360., 96.))?;
+        window.set_resizable(false)?;
+        window.set_maximizable(false)?;
+        window.set_always_on_top(true)?;
+    } else if let Some((position, size, maximized)) = mini.take() {
+        window.set_always_on_top(false)?;
+        window.set_resizable(true)?;
+        window.set_maximizable(true)?;
+        window.set_decorations(true)?;
+        window.set_min_size(Some(tauri::LogicalSize::new(820., 560.)))?;
+        window.set_size(size)?;
+        window.set_position(position)?;
+        if maximized {
+            window.maximize()?;
+        }
+    }
+    Ok(())
 }
 #[tauri::command]
 fn history(s: tauri::State<State>) -> Result<serde_json::Value> {
@@ -1079,6 +1129,7 @@ fn stop_radio(s: &State, app: Option<&tauri::AppHandle>) {
     }
     let mut radio = s.radio.lock().unwrap();
     radio.stop();
+    let _ = s.db.unset(spotifolder_core::radio::service::STATION_KEY);
     if let Some(app) = app {
         let _ = app.emit("radio_status", &radio.status);
     }
@@ -1173,6 +1224,11 @@ async fn radio_steer(
             }
             _ => return Err("Unknown Radio action".into()),
         }
+        spotifolder_core::radio::service::save_station(
+            &s.db,
+            &r,
+            spotifolder_core::lastfm::now_ms(),
+        )?;
     }
     let mut next = q.clone();
     if action == "more" {
@@ -1230,7 +1286,7 @@ async fn radio_start(
     Ok(())
 }
 fn maybe_refill(app: &tauri::AppHandle, s: &State, q: &Queue) {
-    if s.playback.lock().unwrap()["mode"] != "local" {
+    if s.playback.lock().unwrap()["mode"] != "local" || s.device.lock().unwrap().is_none() {
         return;
     }
     let g = {
@@ -1466,6 +1522,7 @@ async fn build_radio(
     if n > 20 {
         r.recent.drain(..n - 20);
     }
+    spotifolder_core::radio::service::save_station(&s.db, &r, spotifolder_core::lastfm::now_ms())?;
     let _ = app.emit("radio_status", &r.status);
     Ok(())
 }
@@ -1496,14 +1553,19 @@ pub fn run() {
             };
             match event {
                 tauri::WindowEvent::Resized(_) if view.is_visible().unwrap_or(true) => {
-                    low_memory(&view, view.is_minimized().unwrap_or(false));
+                    low_memory(&view, view.is_minimized().unwrap_or(false))
                 }
-                tauri::WindowEvent::CloseRequested { api, .. }
-                    if *window.state::<State>().close_to_tray.lock().unwrap() =>
-                {
-                    api.prevent_close();
-                    let _ = view.hide();
-                    low_memory(&view, true);
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let s = view.state::<State>();
+                    if *s.close_to_tray.lock().unwrap() {
+                        api.prevent_close();
+                        let _ = view.hide();
+                        low_memory(&view, true);
+                    } else if s.mini.lock().unwrap().is_some() {
+                        api.prevent_close();
+                        let _ = set_mini(&view, &s, false);
+                        let _ = view.close();
+                    }
                 }
                 _ => {}
             }
@@ -1549,14 +1611,17 @@ pub fn run() {
             radio_stop,
             radio_snapshot,
             windows_preferences,
-            windows_preference
+            windows_preference,
+            mini_player
         ])
         .build(tauri::generate_context!())
         .expect("Spotifolder startup failed");
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
             let s = app.state::<State>();
-            stop_radio(&s, None);
+            if let Some(job) = s.radio_job.lock().unwrap().take() {
+                job.abort();
+            }
             let _ = s.recorder.lock().unwrap().close(&s.db, "stopped");
         }
     });
@@ -1572,6 +1637,13 @@ fn setup(
         .setting("queue")?
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
+    let mut radio = radio_session(&db)?;
+    spotifolder_core::radio::service::resume_station(
+        &db,
+        &mut radio,
+        &queue,
+        spotifolder_core::lastfm::now_ms(),
+    )?;
     let perf = Perf::new(started, epoch)?;
     perf.mark("db_open", started.elapsed().as_secs_f64() * 1000.0)?;
     let auth = Auth::new();
@@ -1588,7 +1660,8 @@ fn setup(
         close_to_tray: Mutex::new(false),
         windows_notice: Mutex::new(None),
         undo: Mutex::new(None),
-        radio: Mutex::new(radio_session(&db)?),
+        mini: Mutex::new(None),
+        radio: Mutex::new(radio),
         radio_provider: tokio::sync::Mutex::new(spotifolder_core::lastfm::LastFm::production(
             db.clone(),
         )?),

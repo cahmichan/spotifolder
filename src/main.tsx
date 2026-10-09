@@ -28,7 +28,7 @@ import {
 import { RadioView, startRadio } from "./radio";
 import { WindowsSettings } from "./windows-settings";
 import { addToQueue } from "./queue-actions";
-import { toggleFullscreen, exitFullscreen } from "./window-controls";
+import { toggleFullscreen, exitFullscreen, setMiniWindow, dragWindow } from "./window-controls";
 import { sleepDue, sleepFrom, type Sleep } from "./sleep";
 import { Icon, type IconName } from "./icons";
 type History = {
@@ -167,6 +167,7 @@ const shortcuts = [
   ["Ctrl Q", "Queue"],
   ["Ctrl R", "Radio"],
   ["Ctrl N", "Now Playing"],
+  ["Ctrl M", "Mini player"],
   ["Enter", "Play selected"],
   ["Delete", "Remove from queue"],
   ["Alt ↑ ↓", "Reorder queue"],
@@ -180,6 +181,12 @@ function App() {
   function openSearch(radioSeed = false) {
     setRadioSeedSearch(radioSeed);
     setSearchPalette(true);
+  }
+  const [mini, setMini] = createSignal(false);
+  async function toggleMini(next = !mini()) {
+    setPalette(false);
+    setSearchPalette(false);
+    setMini(await setMiniWindow(next));
   }
   const [scrub, setScrub] = createSignal<number | null>(null);
   const [history, setHistory] = createSignal<History[]>([]);
@@ -347,6 +354,13 @@ function App() {
       e.preventDefault();
       return;
     }
+    if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "m") {
+      if (!e.repeat) void S.guarded(toggleMini);
+      e.preventDefault();
+      return;
+    }
+    if (mini() && (e.key === "/" || (e.ctrlKey && "klqrn".includes(e.key.toLowerCase()))))
+      void S.guarded(() => toggleMini(false));
     const target = e.target as HTMLElement;
     const typing = target.matches("input,textarea,[contenteditable=true]");
     if (searchPalette()) return;
@@ -576,7 +590,69 @@ function App() {
       });
     });
   });
+  const progress = () =>
+    `${(100 * S.position()) / (current()?.duration_ms || 1)}%`;
+  const miniView = () => (
+    <div
+      class="mini"
+      title="Drag to move · double-click for the full player"
+      onMouseDown={(e) => {
+        if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+        if (e.detail === 2) void S.guarded(() => toggleMini(false));
+        else dragWindow();
+      }}
+    >
+      <Show
+        when={art()}
+        fallback={<div class="mini-art art-placeholder"><Icon name="music" size={20} /></div>}
+      >
+        <img class="mini-art" src={art()!} alt="" draggable={false} />
+      </Show>
+      <div class="mini-meta">
+        <strong>{current()?.name ?? "Nothing playing"}</strong>
+        <span classList={{ error: !!S.error() }}>
+          {S.error() || current()?.artists || S.status()}
+        </span>
+      </div>
+      <div class="mini-controls">
+        <button
+          class="icon-button"
+          aria-label="Previous track"
+          disabled={!S.active()}
+          onClick={() => void S.guarded(() => player.step("previous"))}
+        >
+          <Icon name="prev" size={16} />
+        </button>
+        <button
+          class="play-button"
+          aria-label={S.paused() ? "Play" : "Pause"}
+          disabled={!current() || !S.ready()}
+          onClick={() => void S.guarded(player.toggle)}
+        >
+          <Icon name={S.paused() ? "play" : "pause"} size={14} />
+        </button>
+        <button
+          class="icon-button"
+          aria-label="Next track"
+          disabled={!S.active()}
+          onClick={() => void S.guarded(() => player.step("next"))}
+        >
+          <Icon name="next" size={16} />
+        </button>
+      </div>
+      <button
+        class="icon-button mini-expand"
+        aria-label="Full player"
+        title="Full player · Ctrl M"
+        onClick={() => void S.guarded(() => toggleMini(false))}
+      >
+        <Icon name="expand" size={13} />
+      </button>
+      <div class="mini-progress" style={{ "--fill": progress() }} />
+    </div>
+  );
   return (
+    <Show when={!mini()} fallback={miniView()}>
     <div class="app">
       <aside>
         <div class="brand">spotifolder</div>
@@ -1015,6 +1091,14 @@ function App() {
           </div>
         </div>
         <div class="volume">
+          <button
+            class="icon-button"
+            aria-label="Mini player"
+            title="Mini player · Ctrl M"
+            onClick={() => void S.guarded(() => toggleMini(true))}
+          >
+            <Icon name="mini" size={16} />
+          </button>
           <label class="sleep" classList={{ enabled: sleepChoice() !== "off" }} title="Sleep timer">
             <Icon name="moon" size={15} />
             <select
@@ -1135,6 +1219,7 @@ function App() {
         </div>
       </Show>
     </div>
+    </Show>
   );
 }
 document.addEventListener("visibilitychange", () =>

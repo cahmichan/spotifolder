@@ -6,7 +6,7 @@ import * as player from "./player/sdk";
 import { openCard } from "./library";
 import { beginRadio } from "./radio-start";
 type Seed = { kind: string; id: string; artist: string; title: string | null; artist_id: string };
-type Status = { state: string; session: number | null; seed: Seed | null; adventurousness: number; avoid_recent: boolean; allow_seed_artist: boolean; prefer_liked: boolean; message: string | null; metrics: Record<string, unknown> };
+type Status = { state: string; session: number | null; seed: Seed | null; adventurousness: number; avoid_recent: boolean; allow_seed_artist: boolean; prefer_liked: boolean; message: string | null; metrics: Record<string, unknown>; restored?: boolean };
 export const [radioStatus, writeRadioStatus] = createSignal<Status>({state:"idle",session:null,seed:null,adventurousness:0.5,avoid_recent:true,allow_seed_artist:true,prefer_liked:true,message:null,metrics:{}});
 let statusRevision = 0;
 function setRadioStatus(status: Status) { statusRevision++; writeRadioStatus(status); }
@@ -53,7 +53,7 @@ export function RadioView(props: { search: () => void }) {
         <label><input type="checkbox" checked={radioStatus().prefer_liked} onChange={e=>preferences(undefined,undefined,undefined,e.currentTarget.checked)}/> Favor liked songs</label>
       </div>
       <p class="muted">Preferences apply to the next refill. Stop keeps the current track and queued songs.</p>
-      <p class="radio-state" role="status" aria-live="polite">{radioStatus().state==="checking"?"Checking Radio availability…":radioStatus().state==="building"?"Building your next songs…":radioStatus().state==="ready"?"Radio ready":radioStatus().state==="error"?radioStatus().message:"Pick a track or artist, or use Ctrl+Enter in search."}</p>
+      <p class="radio-state" role="status" aria-live="polite">{radioStatus().state==="checking"?"Checking Radio availability…":radioStatus().state==="building"?"Building your next songs…":radioStatus().state==="ready"?(radioStatus().restored?"Resumed from your last session":"Radio ready"):radioStatus().state==="error"?radioStatus().message:"Pick a track or artist, or use Ctrl+Enter in search."}</p>
       <Show when={radioStatus().state==="error" && radioStatus().seed}>
         <div class="radio-actions"><button onClick={()=>void S.guarded(()=>startRadio(radioStatus().seed!.kind,radioStatus().seed!.id))}>Try this seed again</button>
         <button onClick={()=>openCard({kind:"artist",id:radioStatus().seed!.artist_id,name:radioStatus().seed!.artist})}>Browse artist albums</button></div>

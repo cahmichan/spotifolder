@@ -20,13 +20,18 @@ import {
   onError,
 } from "../state";
 import { createErrorSkipper, createWatchdog, isDeviceLost } from "../reconnect";
+import { createMediaSession } from "./media-session";
 type SdkTrack = {
   id: string;
   uri: string;
   linked_from?: { uri?: string; id?: string };
   name: string;
   artists: { name: string; uri: string }[];
-  album: { uri: string; name: string; images: { url: string }[] };
+  album: {
+    uri: string;
+    name: string;
+    images: { url: string; width?: number | null; height?: number | null }[];
+  };
 };
 type State = {
   paused: boolean;
@@ -65,6 +70,33 @@ let loaded: Promise<void> | null = null;
 let playAt: number | null = null;
 let pendingStep: "next" | "previous" | null = null;
 let waiters: ((id: string) => void)[] = [];
+const media = createMediaSession(
+  "mediaSession" in navigator ? navigator.mediaSession : undefined,
+  (init) => new MediaMetadata(init),
+  {
+    play: () => void guarded(() => (paused() ? toggle() : Promise.resolve())),
+    pause: () => void guarded(() => (paused() ? Promise.resolve() : toggle())),
+    step: (direction) => void guarded(() => step(direction)),
+    seek: (ms) => void guarded(() => seek(ms)),
+  },
+);
+function syncMedia() {
+  const t = state?.track_window.current_track;
+  media.update(
+    state && t
+      ? {
+          id: t.id,
+          name: t.name,
+          artist: t.artists.map((a) => a.name).join(", "),
+          album: t.album.name,
+          images: t.album.images,
+          paused: state.paused,
+          position: currentPosition(),
+          duration: state.duration,
+        }
+      : null,
+  );
+}
 function tick() {
   tickTimer = undefined;
   if (document.hidden || !state) return;
@@ -202,6 +234,7 @@ async function connectInner() {
       progress();
       setActive(!!next);
       setPaused(next?.paused ?? true);
+      syncMedia();
       if (next && !next.loading) setStatus(next.paused ? "Paused" : "Playing");
       if (!next) {
         setStatus("Player ready · choose music to play");
@@ -334,6 +367,7 @@ export async function seek(ms: number) {
   state!.position = ms;
   at = performance.now();
   progress();
+  syncMedia();
 }
 export async function changeVolume(v: number) {
   v = Math.max(0, Math.min(1, v));
@@ -351,6 +385,7 @@ export async function disconnect() {
   setPaused(true);
   setPosition(0);
   progress();
+  syncMedia();
   await rpc("device_ready", { id: null });
 }
 const skipper = createErrorSkipper();
