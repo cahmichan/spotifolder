@@ -27,7 +27,7 @@ The `desktop` Cargo feature enables Tauri and the Windows-only crates; without i
 - `src/` — frontend: `main.tsx` (shell), `library.tsx`, `radio.tsx`, `queue-actions.tsx`, `windows-settings.tsx`, `state.ts`, `player/sdk.ts` (Web Playback SDK), `dev-preview.ts` (dev-only fixture)
 - `src-tauri/src/` — backend: `desktop.rs` (Tauri commands/window), `auth.rs`, `spotify/` (client, rate limits, scheduler), `radio/`, `library.rs`, `queue.rs`, `history.rs`, `lastfm.rs`, `db/` (migrations.sql), `bin/` (check/eval CLIs)
 - `tests/` — Node test files for frontend logic
-- `scripts/` — Windows PowerShell launch/package/eval scripts; `cloud-setup.sh` for Linux cloud sessions
+- `scripts/` — Windows PowerShell launch/package/eval scripts; `cloud-setup.sh` (cloud environment setup box) and `cloud-session-start.sh` (SessionStart hook: .env + npm ci)
 - `spikes/` — Phase 0 feasibility spikes (historical)
 - `baselines/`, `evidence/` — recorded verification artifacts; don't edit
 - `docs/history/` — past phase results and handovers
