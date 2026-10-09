@@ -1007,6 +1007,7 @@ fn stop_radio(s: &State, app: Option<&tauri::AppHandle>) {
     }
     let mut radio = s.radio.lock().unwrap();
     radio.stop();
+    let _ = s.db.unset(spotifolder_core::radio::service::STATION_KEY);
     if let Some(app) = app {
         let _ = app.emit("radio_status", &radio.status);
     }
@@ -1101,6 +1102,11 @@ async fn radio_steer(
             }
             _ => return Err("Unknown Radio action".into()),
         }
+        spotifolder_core::radio::service::save_station(
+            &s.db,
+            &r,
+            spotifolder_core::lastfm::now_ms(),
+        )?;
     }
     let mut next = q.clone();
     if action == "more" {
@@ -1158,7 +1164,7 @@ async fn radio_start(
     Ok(())
 }
 fn maybe_refill(app: &tauri::AppHandle, s: &State, q: &Queue) {
-    if s.playback.lock().unwrap()["mode"] != "local" {
+    if s.playback.lock().unwrap()["mode"] != "local" || s.device.lock().unwrap().is_none() {
         return;
     }
     let g = {
@@ -1394,6 +1400,7 @@ async fn build_radio(
     if n > 20 {
         r.recent.drain(..n - 20);
     }
+    spotifolder_core::radio::service::save_station(&s.db, &r, spotifolder_core::lastfm::now_ms())?;
     let _ = app.emit("radio_status", &r.status);
     Ok(())
 }
@@ -1479,7 +1486,9 @@ pub fn run() {
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
             let s = app.state::<State>();
-            stop_radio(&s, None);
+            if let Some(job) = s.radio_job.lock().unwrap().take() {
+                job.abort();
+            }
             let _ = s.recorder.lock().unwrap().close(&s.db, "stopped");
         }
     });
@@ -1495,6 +1504,13 @@ fn setup(
         .setting("queue")?
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
+    let mut radio = radio_session(&db)?;
+    spotifolder_core::radio::service::resume_station(
+        &db,
+        &mut radio,
+        &queue,
+        spotifolder_core::lastfm::now_ms(),
+    )?;
     let perf = Perf::new(started, epoch)?;
     perf.mark("db_open", started.elapsed().as_secs_f64() * 1000.0)?;
     let auth = Auth::new();
@@ -1510,7 +1526,7 @@ fn setup(
         media_enabled: Mutex::new(false),
         windows_notice: Mutex::new(None),
         undo: Mutex::new(None),
-        radio: Mutex::new(radio_session(&db)?),
+        radio: Mutex::new(radio),
         radio_provider: tokio::sync::Mutex::new(spotifolder_core::lastfm::LastFm::production(
             db.clone(),
         )?),
