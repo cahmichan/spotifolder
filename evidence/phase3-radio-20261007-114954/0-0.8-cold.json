@@ -1,0 +1,146 @@
+{
+  "adventurousness": 0.8,
+  "attempted": 30,
+  "elapsed_ms": 9966,
+  "exact_ratio": 0.0,
+  "exact_resolved": 0,
+  "lastfm_cache_hits": 0,
+  "lastfm_calls": 17,
+  "listening_rating": null,
+  "offline_signals": {
+    "known": 0,
+    "unheard": 1
+  },
+  "random_seed": 42,
+  "resolution_cache_hits": 22,
+  "resolution_cache_reads": 60,
+  "seed": {
+    "artist": "The MarÃ­as",
+    "track": "No One Noticed"
+  },
+  "spotify_calls": 15,
+  "station_size": 0,
+  "tracks": [],
+  "unresolved": [
+    {
+      "artist": "BÃ´a",
+      "title": "Duvet"
+    },
+    {
+      "artist": "ROSALÃA",
+      "title": "SAOKO"
+    },
+    {
+      "artist": "BÃ´a",
+      "title": "Twilight"
+    },
+    {
+      "artist": "ROSALÃA",
+      "title": "BIZCOCHITO"
+    },
+    {
+      "artist": "BÃ´a",
+      "title": "Elephant"
+    },
+    {
+      "artist": "The MarÃ­as",
+      "title": "I Don't Know You"
+    },
+    {
+      "artist": "ROSALÃA",
+      "title": "MALAMENTE - Cap.1: Augurio"
+    },
+    {
+      "artist": "Victoria MonÃ©t",
+      "title": "We Might Even Be Falling in Love (Interlude)"
+    },
+    {
+      "artist": "BÃ´a",
+      "title": "Fool"
+    },
+    {
+      "artist": "The MarÃ­as",
+      "title": "Only in My Dreams"
+    },
+    {
+      "artist": "Victoria MonÃ©t",
+      "title": "Moment"
+    },
+    {
+      "artist": "ROSALÃA",
+      "title": "Candy"
+    },
+    {
+      "artist": "The MarÃ­as",
+      "title": "CariÃ±o"
+    },
+    {
+      "artist": "Victoria MonÃ©t",
+      "title": "Dive"
+    },
+    {
+      "artist": "CafunÃ©",
+      "title": "Tek It"
+    },
+    {
+      "artist": "CafunÃ©",
+      "title": "High"
+    },
+    {
+      "artist": "CafunÃ©",
+      "title": "Tek It - Sped Up"
+    },
+    {
+      "artist": "Victoria MonÃ©t",
+      "title": "Experience"
+    },
+    {
+      "artist": "CafunÃ©",
+      "title": "Friction"
+    },
+    {
+      "artist": "AminÃ©",
+      "title": "REEL IT IN"
+    },
+    {
+      "artist": "AminÃ©",
+      "title": "Caroline"
+    },
+    {
+      "artist": "\"Tyler",
+      "title": "Igor"
+    },
+    {
+      "artist": "AminÃ©",
+      "title": "Spice Girl"
+    },
+    {
+      "artist": "AminÃ©",
+      "title": "SHINE"
+    },
+    {
+      "artist": "\"Tyler",
+      "title": "Flower Boy"
+    },
+    {
+      "artist": "\"Tyler",
+      "title": "CALL ME IF YOU GET LOST"
+    },
+    {
+      "artist": "\"Black Country",
+      "title": "Ants From Up There"
+    },
+    {
+      "artist": "\"Black Country",
+      "title": "Live At Bush Hall"
+    },
+    {
+      "artist": "\"Tyler",
+      "title": "Wolf"
+    },
+    {
+      "artist": "\"Black Country",
+      "title": "For the first time"
+    }
+  ]
+}

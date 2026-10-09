@@ -1,0 +1,9 @@
+{
+  "decision": "pending_listening",
+  "definition": "mean of session rates; completed+skipped denominator; stopped and zero-ended sessions excluded; no proof of balanced seeds/settings",
+  "improvement_percentage_points": null,
+  "v1_mean_session_early_skip_rate": null,
+  "v1_sessions": 0,
+  "v2_mean_session_early_skip_rate": null,
+  "v2_sessions": 0
+}

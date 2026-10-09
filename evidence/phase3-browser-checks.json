@@ -1,0 +1,41 @@
+{
+  "scope": "development-only read-only browser fixtures; no Spotify/native playback",
+  "screenshots": [
+    "evidence/phase3-library-before.png",
+    "evidence/phase3-library-after.png",
+    "evidence/phase3-radio-ui.png"
+  ],
+  "scrollbar_color": "rgb(70, 89, 72) rgb(18, 22, 20)",
+  "scrollbar_width": "thin",
+  "end": {
+    "selected": "Album 1500",
+    "scroll_top": 191645.453125,
+    "mounted_rows": 12
+  },
+  "page_down": {
+    "selected": "Playlist 10",
+    "scroll_top": 286.3636169433594
+  },
+  "filter": {
+    "text": "Album 1500",
+    "scroll_top": 0,
+    "mounted_rows": 1
+  },
+  "thumb_drag": {
+    "before": 0,
+    "after": 100909.0859375,
+    "mounted_rows": 18
+  },
+  "wheel": {
+    "before": 100909.0859375,
+    "after": 101700.90625
+  },
+  "radio_slider": {
+    "min": "0",
+    "max": "1",
+    "step": "0.25",
+    "default": "0.5"
+  },
+  "native_appearance": "unverified; native control APIs unavailable",
+  "background_sync_scroll_retention": "not exercised by this read-only fixture"
+}

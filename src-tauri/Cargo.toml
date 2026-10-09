@@ -1,0 +1,58 @@
+[package]
+name = "spotifolder-core"
+version = "0.0.1"
+edition = "2021"
+build = "build.rs"
+default-run = "spotifolder"
+
+[lib]
+name = "spotifolder_core"
+
+[[bin]]
+name = "radio_cli"
+path = "src/bin/radio_cli.rs"
+
+[[bin]]
+name = "phase1_check"
+path = "src/bin/phase1_check.rs"
+
+[[bin]]
+name = "spotifolder"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+keyring = { version = "3", features = ["windows-native"] }
+rand = "0.8"
+sha2 = "0.10"
+base64 = "0.22"
+url = "2"
+unicode-normalization = "0.1"
+regex = "1"
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+futures-util = "0.3"
+tauri = { version = "2", optional = true , features = [] }
+tauri-plugin-opener = { version = "2", optional = true }
+tauri-plugin-single-instance = { version = "2", optional = true }
+tauri-plugin-window-state = { version = "2", optional = true }
+tauri-plugin-global-shortcut = { version = "2", optional = true }
+windows-sys = { version = "0.61", optional = true, features = ["Win32_System_Registry", "Win32_Foundation"] }
+webview2-com = { version = "0.39", optional = true }
+windows-core = { version = "0.62", optional = true }
+
+[build-dependencies]
+dotenvy = "0.15"
+tauri-build = { version = "2", optional = true , features = [] }
+
+[features]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-opener", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-window-state", "dep:tauri-plugin-global-shortcut", "dep:windows-sys", "dep:webview2-com", "dep:windows-core"]
+custom-protocol = ["tauri?/custom-protocol"]
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

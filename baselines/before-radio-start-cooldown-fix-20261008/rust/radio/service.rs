@@ -1,0 +1,660 @@
+use super::{
+    duplicate_keys, generate, normalize::normalize, resolve_with_artist, station_with_context,
+    Candidate, Resolved,
+};
+use crate::{
+    db::Db,
+    lastfm::LastFm,
+    queue::Track,
+    spotify::{Method, Priority, Scheduler},
+};
+use rand::SeedableRng;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Seed {
+    pub kind: String,
+    pub id: String,
+    pub artist: String,
+    pub title: Option<String>,
+    pub artist_id: String,
+    #[serde(default)]
+    pub track: Option<Track>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Status {
+    pub state: String,
+    pub session: Option<i64>,
+    pub seed: Option<Seed>,
+    pub adventurousness: f64,
+    pub avoid_recent: bool,
+    pub allow_seed_artist: bool,
+    pub message: Option<String>,
+    pub metrics: serde_json::Value,
+}
+impl Default for Status {
+    fn default() -> Self {
+        Self {
+            state: "idle".into(),
+            session: None,
+            seed: None,
+            adventurousness: 0.5,
+            avoid_recent: true,
+            allow_seed_artist: true,
+            message: None,
+            metrics: serde_json::json!({}),
+        }
+    }
+}
+#[derive(Default)]
+pub struct Session {
+    pub generation: u64,
+    pub status: Status,
+    pub seen: HashSet<String>,
+    pub recent: Vec<Resolved>,
+    pub building: bool,
+    pub retries: u8,
+    pub retry_at: Option<std::time::Instant>,
+}
+impl Session {
+    pub fn stop(&mut self) {
+        self.generation += 1;
+        self.building = false;
+        self.status.state = "idle".into();
+        self.retry_at = None;
+        self.status.message = None;
+    }
+    pub fn claim(&mut self, upcoming: usize) -> Option<u64> {
+        if self.status.state == "idle"
+            || self.status.session.is_none()
+            || self.building
+            || upcoming >= 5
+            || self.retries >= 3
+            || self.retry_at.is_some_and(|t| t > std::time::Instant::now())
+        {
+            return None;
+        }
+        self.building = true;
+        self.status.state = "building".into();
+        Some(self.generation)
+    }
+    pub fn accepts(&self, generation: u64) -> bool {
+        self.generation == generation && self.building
+    }
+}
+pub async fn seed(api: &Scheduler, kind: &str, id: &str) -> Result<Seed, String> {
+    if !crate::queue::valid_id(id) || !["track", "artist"].contains(&kind) {
+        return Err("Choose a Spotify track or artist".into());
+    }
+    let v = api
+        .request(
+            Priority::Radio,
+            Method::GET,
+            &format!("/{}s/{id}", kind),
+            vec![],
+            None,
+        )
+        .await?;
+    let a = if kind == "track" {
+        &v["artists"][0]
+    } else {
+        &v
+    };
+    Ok(Seed {
+        track: if kind == "track" {
+            Some(crate::spotify::client::track(&v, &v["album"])?)
+        } else {
+            None
+        },
+        kind: kind.into(),
+        id: id.into(),
+        artist: a["name"].as_str().ok_or("Artist unavailable")?.into(),
+        title: if kind == "track" {
+            Some(v["name"].as_str().ok_or("Track unavailable")?.into())
+        } else {
+            None
+        },
+        artist_id: a["id"].as_str().ok_or("Artist unavailable")?.into(),
+    })
+}
+pub fn completed_seeds(db: &Db, session: Option<i64>) -> Result<Vec<(String, String)>, String> {
+    if let Some(id) = session {
+        db.read(|c|{let mut st=c.prepare("SELECT COALESCE(a.name,t.artists_display),t.name FROM play_event e JOIN track t ON t.id=e.track_id LEFT JOIN artist a ON a.id=t.primary_artist_id WHERE radio_session_id=? AND end_reason='completed' AND NOT EXISTS(SELECT 1 FROM play_event later WHERE later.radio_session_id=e.radio_session_id AND later.track_id=e.track_id AND later.id>e.id AND later.end_reason='skipped' AND later.played_ms<30000) ORDER BY e.id DESC LIMIT 3")?;let rows=st.query_map([id],|r|Ok((r.get(0)?,r.get(1)?)))?;rows.collect::<rusqlite::Result<_>>()})
+    } else {
+        Ok(vec![])
+    }
+}
+pub struct Batch {
+    pub tracks: Vec<Track>,
+    pub resolved: Vec<Resolved>,
+    pub metrics: serde_json::Value,
+}
+pub fn diverse_top(pool: Vec<Candidate>, seed: &str, track_seed: bool) -> Vec<Candidate> {
+    let mut counts = HashMap::<String, usize>::new();
+    pool.into_iter()
+        .filter(|c| {
+            let artist = normalize(&c.artist);
+            let n = counts.entry(artist.clone()).or_default();
+            let cap = if track_seed && artist == normalize(seed) {
+                3
+            } else {
+                4
+            };
+            if *n >= cap {
+                return false;
+            }
+            *n += 1;
+            true
+        })
+        .take(30)
+        .collect()
+}
+pub struct BuildInput<'a> {
+    pub seed: &'a Seed,
+    pub adventurousness: f64,
+    pub avoid_recent: bool,
+    pub allow_seed_artist: bool,
+    pub seen: &'a HashSet<String>,
+    pub recent: &'a [Resolved],
+    pub session: Option<i64>,
+}
+pub async fn build(
+    provider: &mut LastFm,
+    api: &Scheduler,
+    db: &Db,
+    input: BuildInput<'_>,
+) -> Result<Batch, String> {
+    let BuildInput {
+        seed,
+        adventurousness: a,
+        avoid_recent,
+        allow_seed_artist,
+        seen,
+        recent,
+        session,
+    } = input;
+    let started = std::time::Instant::now();
+    let calls = api.lane_calls(Priority::Radio);
+    let lf = provider.network_calls;
+    let hits = provider.cache_hits;
+    let rh = provider
+        .resolution_hits
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let rr = provider
+        .resolution_reads
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let mut rng = rand::rngs::StdRng::seed_from_u64(rand::random());
+    let mut pool = generate(provider, &seed.artist, seed.title.as_deref(), a, &mut rng).await?;
+    let completed = completed_seeds(db, session)?;
+    let mut anchor = HashSet::new();
+    let mut evolved = HashSet::new();
+    if !completed.is_empty() {
+        for c in &mut pool {
+            anchor.insert(format!("{}|{}", normalize(&c.artist), normalize(&c.title)));
+        }
+        for (artist, title) in &completed {
+            let mut extra = generate(provider, artist, Some(title), a, &mut rng).await?;
+            for c in &mut extra {
+                evolved.insert(format!("{}|{}", normalize(&c.artist), normalize(&c.title)));
+            }
+            pool.extend(extra);
+        }
+    }
+    let signals=db.read(|c|{let mut st=c.prepare("SELECT t.id,t.name,COALESCE(a.name,t.artists_display),t.primary_artist_id,EXISTS(SELECT 1 FROM library_item l WHERE l.kind='track' AND l.id=t.id),EXISTS(SELECT 1 FROM play_event e WHERE e.track_id=t.id),EXISTS(SELECT 1 FROM play_event e WHERE e.track_id=t.id AND e.started_at>?), (SELECT COUNT(*) FROM play_event e WHERE e.artist_id=t.primary_artist_id AND e.end_reason='completed') FROM track t LEFT JOIN artist a ON a.id=t.primary_artist_id")?;let rows=st.query_map([crate::lastfm::now_ms()-72*3600000],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,bool>(4)?,r.get::<_,bool>(5)?,r.get::<_,bool>(6)?,r.get::<_,i64>(7)?)))?;rows.collect::<rusqlite::Result<Vec<_>>>()})?;
+    let mut artists = HashMap::<String, f64>::new();
+    for c in &pool {
+        artists
+            .entry(normalize(&c.artist))
+            .and_modify(|v| *v = v.max(c.similarity))
+            .or_insert(c.similarity);
+    }
+    for (_, title, artist, _, liked, _, _, _) in &signals {
+        if *liked {
+            if let Some(sim) = artists.get(&normalize(artist)) {
+                pool.push(Candidate {
+                    artist: artist.clone(),
+                    title: title.clone(),
+                    similarity: *sim,
+                    listeners: 0.,
+                    score: 0.,
+                });
+            }
+        }
+    }
+    let mut songs = HashMap::<String, Candidate>::new();
+    for c in pool {
+        let key = format!("{}|{}", normalize(&c.artist), normalize(&c.title));
+        songs
+            .entry(key)
+            .and_modify(|p| {
+                p.similarity = p.similarity.max(c.similarity);
+                p.listeners = p.listeners.max(c.listeners);
+            })
+            .or_insert(c);
+    }
+    let mut pool: Vec<_> = songs.into_values().collect();
+    let max = pool.iter().map(|c| c.listeners).fold(0., f64::max);
+    let known: HashSet<_> = signals
+        .iter()
+        .filter(|s| s.4 || s.7 >= 2)
+        .map(|s| normalize(&s.2))
+        .collect();
+    let played: HashSet<_> = signals
+        .iter()
+        .filter(|s| s.5)
+        .map(|s| format!("{}|{}", normalize(&s.2), normalize(&s.1)))
+        .collect();
+    let excluded: HashSet<_> = signals
+        .iter()
+        .filter(|s| {
+            avoid_recent && s.6
+                || seen.contains(&format!("id:{}", s.0))
+                || seen.contains(&format!("{}|{}", s.3, normalize(&s.1)))
+        })
+        .map(|s| format!("{}|{}", normalize(&s.2), normalize(&s.1)))
+        .collect();
+    pool.retain(|c| {
+        (allow_seed_artist || normalize(&c.artist) != normalize(&seed.artist))
+            && !excluded.contains(&format!("{}|{}", normalize(&c.artist), normalize(&c.title)))
+    });
+    for c in &mut pool {
+        let pop = if max > 0. {
+            (c.listeners + 1.).log10() / (max + 1.).log10()
+        } else {
+            0.
+        };
+        let k = known.contains(&normalize(&c.artist));
+        let u = !played.contains(&format!("{}|{}", normalize(&c.artist), normalize(&c.title)));
+        c.score = super::score::v1_score(c.similarity, pop, k, u, a);
+    }
+    pool.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then(a.artist.cmp(&b.artist))
+            .then(a.title.cmp(&b.title))
+    });
+    let pool = if completed.is_empty() {
+        diverse_top(pool, &seed.artist, seed.title.is_some())
+    } else {
+        let original = diverse_top(
+            pool.iter()
+                .filter(|c| {
+                    anchor.contains(&format!("{}|{}", normalize(&c.artist), normalize(&c.title)))
+                })
+                .cloned()
+                .collect(),
+            &seed.artist,
+            seed.title.is_some(),
+        );
+        let evolving = diverse_top(
+            pool.iter()
+                .filter(|c| {
+                    evolved.contains(&format!("{}|{}", normalize(&c.artist), normalize(&c.title)))
+                })
+                .cloned()
+                .collect(),
+            &seed.artist,
+            seed.title.is_some(),
+        );
+        let mut selected: Vec<_> = original.into_iter().take(15).collect();
+        let mut keys: HashSet<_> = selected
+            .iter()
+            .map(|c| format!("{}|{}", normalize(&c.artist), normalize(&c.title)))
+            .collect();
+        selected.extend(
+            evolving
+                .into_iter()
+                .filter(|c| {
+                    keys.insert(format!("{}|{}", normalize(&c.artist), normalize(&c.title)))
+                })
+                .take(15),
+        );
+        selected
+    };
+    let attempted = pool.len();
+    let mut resolved = vec![];
+    let recent_ids: HashSet<_> = signals
+        .iter()
+        .filter(|s| s.6)
+        .map(|s| s.0.clone())
+        .collect();
+    for c in &pool {
+        let local_ids: HashSet<_> = signals
+            .iter()
+            .filter(|s| {
+                normalize(&s.2) == normalize(&c.artist)
+                    && normalize(&s.1) == normalize(&c.title)
+                    && crate::queue::valid_id(&s.3)
+            })
+            .map(|s| s.3.as_str())
+            .collect();
+        let local_identity = if local_ids.len() == 1 {
+            local_ids.iter().next().copied()
+        } else {
+            None
+        };
+        if let Some(t) = resolve_with_artist(
+            provider,
+            api,
+            c,
+            if normalize(&c.artist) == normalize(&seed.artist) {
+                Some(&seed.artist_id)
+            } else {
+                local_identity
+            },
+        )
+        .await?
+        {
+            if t.id != seed.id
+                && (!avoid_recent || !recent_ids.contains(&t.id))
+                && !duplicate_keys(&t).iter().any(|k| seen.contains(k))
+                && t.track.is_some()
+            {
+                resolved.push(t);
+            }
+        }
+    }
+    let exact = resolved.iter().filter(|t| t.confidence == 1.).count();
+    let output = if anchor.is_empty() {
+        station_with_context(
+            resolved,
+            a,
+            &seed.artist,
+            seed.title.is_some(),
+            recent,
+            15,
+            &mut rng,
+        )
+    } else {
+        let anchored = resolved
+            .iter()
+            .filter(|t| {
+                anchor.contains(&format!("{}|{}", normalize(&t.artist), normalize(&t.title)))
+            })
+            .cloned()
+            .collect();
+        let evolving: Vec<_> = resolved
+            .into_iter()
+            .filter(|t| {
+                evolved.contains(&format!("{}|{}", normalize(&t.artist), normalize(&t.title)))
+            })
+            .collect();
+        let mut first = station_with_context(
+            anchored,
+            a,
+            &seed.artist,
+            seed.title.is_some(),
+            recent,
+            8,
+            &mut rng,
+        );
+        let context: Vec<_> = recent.iter().chain(first.iter()).cloned().collect();
+        let keys: HashSet<_> = first.iter().flat_map(duplicate_keys).collect();
+        let evolving = evolving
+            .into_iter()
+            .filter(|t| !duplicate_keys(t).iter().any(|k| keys.contains(k)))
+            .collect();
+        let second = station_with_context(
+            evolving,
+            a,
+            &seed.artist,
+            seed.title.is_some(),
+            &context,
+            7,
+            &mut rng,
+        );
+        first.extend(second);
+        first
+    };
+    if output.len() < 15 {
+        return Err(
+            "Not enough data for this seed. Try another seed or play the artist's albums.".into(),
+        );
+    }
+    let metrics = serde_json::json!({"attempted":attempted,"exact_resolved":exact,"exact_ratio":exact as f64/attempted.max(1) as f64,"size":output.len(),"spotify_calls":api.lane_calls(Priority::Radio)-calls,"lastfm_calls":provider.network_calls-lf,"similarity_cache_hits":provider.cache_hits-hits,"similarity_cache_hit_rate":(provider.cache_hits-hits) as f64/((provider.cache_hits-hits)+(provider.network_calls-lf)).max(1) as f64,"resolution_cache_hits":provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed)-rh,"resolution_cache_reads":provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed)-rr,"resolution_cache_hit_rate":(provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed)-rh) as f64/(provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed)-rr).max(1) as f64,"elapsed_ms":started.elapsed().as_millis(),"completed_seeds":completed.len()});
+    Ok(Batch {
+        tracks: output.iter().filter_map(|t| t.track.clone()).collect(),
+        resolved: output,
+        metrics,
+    })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture_db() -> Db {
+        Db::open(&std::env::temp_dir().join(format!(
+            "spotifolder-radio-{}.sqlite",
+            rand::random::<u64>()
+        )))
+        .unwrap()
+    }
+    #[test]
+    fn completed_seeds_exclude_skips_stops_and_other_sessions() {
+        let db = fixture_db();
+        let tracks = (0..6)
+            .map(|i| Track {
+                id: format!("{i:022}"),
+                name: format!("Song{i}"),
+                artists: "Artist".into(),
+                artist_id: "artist".into(),
+                ..Default::default()
+            })
+            .collect();
+        db.tracks(tracks).unwrap();
+        db.write(|c|{c.execute("INSERT INTO radio_session VALUES(1,'artist','artist',0.5,0)",[])?;c.execute("INSERT INTO radio_session VALUES(2,'artist','artist',0.5,0)",[])?;for (i,why,session) in [(0,"completed",1),(1,"skipped",1),(2,"completed",1),(3,"stopped",1),(4,"completed",2),(5,"completed",1)]{c.execute("INSERT INTO play_event(track_id,artist_id,started_at,played_ms,duration_ms,end_reason,source,radio_session_id) VALUES(?1,'artist',0,100,200,?2,'radio',?3)",rusqlite::params![format!("{i:022}"),why,session])?;}c.execute("INSERT INTO play_event(track_id,artist_id,started_at,played_ms,duration_ms,end_reason,source,radio_session_id) VALUES('0000000000000000000000','artist',0,100,200,'skipped','radio',1)",[])?;Ok(())}).unwrap();
+        assert_eq!(
+            completed_seeds(&db, Some(1))
+                .unwrap()
+                .into_iter()
+                .map(|s| s.1)
+                .collect::<Vec<_>>(),
+            vec!["Song5", "Song2"]
+        );
+    }
+    #[tokio::test]
+    async fn production_cache_build_refill_and_failure_preserve_queue() {
+        use serde_json::json;
+        let db = fixture_db();
+        let mut provider = LastFm::production(db.clone()).unwrap();
+        let cache = |kind: &str, key: String, value: serde_json::Value| {
+            let kind = kind.to_string();
+            db.write(move |c| {
+                c.execute(
+                    "INSERT OR REPLACE INTO similarity_cache VALUES('lastfm',?1,?2,?3,?4)",
+                    rusqlite::params![kind, key, value.to_string(), crate::lastfm::now_ms()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        cache(
+            "artist.getSimilar",
+            json!(["seed", null]).to_string(),
+            json!({"similarartists":{"artist":(0..8).map(|i|json!({"name":format!("Artist{i}"),"match":"0.9"})).collect::<Vec<_>>()}}),
+        );
+        let mut tracks = vec![];
+        for a in 0..9 {
+            let artist = if a == 8 {
+                "Seed".into()
+            } else {
+                format!("Artist{a}")
+            };
+            let rows = (0..12)
+                .map(|i| json!({"name":format!("Song{i}"),"listeners":1000-i*10}))
+                .collect::<Vec<_>>();
+            cache(
+                "artist.getTopTracks",
+                json!([artist.to_lowercase(), null]).to_string(),
+                json!({"toptracks":{"track":rows}}),
+            );
+            for i in 0..12 {
+                let t = Track {
+                    id: format!("{:022}", a * 100 + i),
+                    name: format!("Song{i}"),
+                    artists: artist.clone(),
+                    artist_id: format!("artist{a}"),
+                    album_id: Some(format!("album{a}-{i}")),
+                    duration_ms: 200000,
+                    ..Default::default()
+                };
+                let r = Resolved {
+                    track: Some(t.clone()),
+                    id: t.id.clone(),
+                    uri: t.uri(),
+                    artist_id: t.artist_id.clone(),
+                    artist: artist.clone(),
+                    title: t.name.clone(),
+                    album_id: t.album_id.clone().unwrap(),
+                    isrc: None,
+                    confidence: 1.,
+                    score: 0.,
+                };
+                provider
+                    .save_resolution(
+                        &format!("t|{}|{}|unbound", normalize(&artist), normalize(&t.name)),
+                        &json!(r),
+                    )
+                    .unwrap();
+                tracks.push(t);
+            }
+        }
+        db.tracks(tracks).unwrap();
+        for a in 0..8 {
+            let artist = format!("Artist{a}");
+            cache(
+                "artist.getSimilar",
+                json!([artist.to_lowercase(), null]).to_string(),
+                json!({"similarartists":{"artist":(0..8).map(|i|json!({"name":format!("Artist{i}"),"match":"0.9"})).collect::<Vec<_>>()}}),
+            );
+            for i in 0..12 {
+                cache(
+                    "track.getSimilar",
+                    json!([artist.to_lowercase(), format!("song{i}")]).to_string(),
+                    json!({"similartracks":{"track":[]}}),
+                );
+            }
+        }
+        let api = Scheduler::with_budget(crate::auth::Auth::new(), 0);
+        let seed = Seed {
+            kind: "artist".into(),
+            id: "9999999999999999999999".into(),
+            artist: "Seed".into(),
+            artist_id: "seedid".into(),
+            title: None,
+            track: None,
+        };
+        let mut seen = HashSet::new();
+        let mut recent = vec![];
+        let first = build(
+            &mut provider,
+            &api,
+            &db,
+            BuildInput {
+                seed: &seed,
+                adventurousness: 0.5,
+                avoid_recent: true,
+                allow_seed_artist: false,
+                seen: &seen,
+                recent: &recent,
+                session: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.tracks.len(), 15);
+        assert!(first.resolved.iter().all(|t| t.artist != "Seed"));
+        for t in &first.resolved {
+            seen.extend(duplicate_keys(t));
+        }
+        db.write({let completed=first.resolved.iter().take(3).map(|t|(t.id.clone(),t.artist_id.clone())).collect::<Vec<_>>();move|c|{c.execute("INSERT INTO radio_session VALUES(1,'artist','seedid',0.5,0)",[])?;for (id,artist) in completed{c.execute("INSERT INTO play_event(track_id,artist_id,started_at,played_ms,duration_ms,end_reason,source,radio_session_id) VALUES(?1,?2,0,200000,200000,'completed','radio',1)",rusqlite::params![id,artist])?;}Ok(())}}).unwrap();
+        recent.extend(first.resolved);
+        let second = build(
+            &mut provider,
+            &api,
+            &db,
+            BuildInput {
+                seed: &seed,
+                adventurousness: 0.5,
+                avoid_recent: true,
+                allow_seed_artist: false,
+                seen: &seen,
+                recent: &recent,
+                session: Some(1),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(second.tracks.len(), 15);
+        assert!(second
+            .resolved
+            .iter()
+            .all(|t| duplicate_keys(t).iter().all(|k| !seen.contains(k))));
+        assert_eq!(api.calls(), 0);
+        assert_eq!(provider.network_calls, 0);
+        let mut q = crate::queue::Queue::default();
+        q.replace(first.tracks);
+        q.append(second.tracks, false);
+        let before = serde_json::to_string(&q).unwrap();
+        for t in &second.resolved {
+            seen.extend(duplicate_keys(t));
+        }
+        for i in 0..800 {
+            seen.insert(format!("id:{i:022}"));
+        }
+        assert!(build(
+            &mut provider,
+            &api,
+            &db,
+            BuildInput {
+                seed: &seed,
+                adventurousness: 0.5,
+                avoid_recent: true,
+                allow_seed_artist: false,
+                seen: &seen,
+                recent: &recent,
+                session: None
+            }
+        )
+        .await
+        .is_err());
+        assert_eq!(serde_json::to_string(&q).unwrap(), before);
+    }
+    #[test]
+    fn one_build_and_generation_cancellation() {
+        let mut s = Session::default();
+        s.status.session = Some(1);
+        s.status.state = "ready".into();
+        assert!(s.claim(5).is_none());
+        let g = s.claim(4).unwrap();
+        assert!(s.claim(0).is_none());
+        assert!(s.accepts(g));
+        s.stop();
+        assert!(!s.accepts(g));
+        assert!(s.claim(0).is_none());
+        s.status.state = "error".into();
+        s.retries = 3;
+        assert!(s.claim(0).is_none());
+        s.retries = 1;
+        s.retry_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        assert!(s.claim(0).is_none());
+    }
+    #[test]
+    fn diversity_preserves_resolution_slots() {
+        let mut pool = vec![];
+        for artist in ["seed", "a", "b", "c", "d", "e", "f", "g", "h"] {
+            for i in 0..20 {
+                pool.push(Candidate {
+                    artist: artist.into(),
+                    title: i.to_string(),
+                    similarity: 1.,
+                    listeners: 0.,
+                    score: 1.,
+                });
+            }
+        }
+        let out = diverse_top(pool, "seed", true);
+        assert_eq!(out.len(), 30);
+        assert_eq!(out.iter().filter(|c| c.artist == "seed").count(), 3);
+    }
+}

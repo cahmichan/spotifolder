@@ -1,0 +1,68 @@
+{
+  "date": "2026-10-07",
+  "timezone": "Asia/Singapore",
+  "completed_seed_count": 4,
+  "completed_stations_per_temperature": 8,
+  "planned_seed_count": 10,
+  "completed_reports": 16,
+  "cold_spotify_calls_range": [
+    38,
+    48
+  ],
+  "cold_elapsed_ms_range": [
+    15853,
+    23488
+  ],
+  "exact_ratio_range": [
+    0.5,
+    0.7333333333333333
+  ],
+  "station_sizes": [
+    25,
+    25,
+    25,
+    25,
+    25,
+    25,
+    25,
+    25
+  ],
+  "warm_spotify_calls": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "warm_similarity_cache_rates": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "warm_resolution_cache_rates": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "duplicates": 0,
+  "early_skip_rate": null,
+  "real_listening_sessions": 0,
+  "strict_confidence_passes": 0,
+  "evaluated_cli_sha256": "291506D32D24DF608511A0A13A2F7CC52B3187AA1D0CE503D3760D671D24EF2E",
+  "artifact_scope": "interim CLI with diverse top-30, no production library/history signals; final production identity and occurrence integration not live accepted",
+  "stopped_reason": "Spotify 429: retry in 79496 seconds; no subsequent API checks",
+  "production_service_live": "failed due Spotify rate limit; no listening sessions or playback created"
+}

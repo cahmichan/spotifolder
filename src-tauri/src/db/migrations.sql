@@ -1,0 +1,17 @@
+CREATE TABLE track(id TEXT PRIMARY KEY,name TEXT NOT NULL,norm_title TEXT NOT NULL,artists_display TEXT NOT NULL,primary_artist_id TEXT NOT NULL,album_id TEXT,album_name TEXT,image_url TEXT,duration_ms INTEGER,isrc TEXT,fetched_at INTEGER NOT NULL);
+CREATE INDEX track_isrc ON track(isrc);
+CREATE INDEX track_artist_title ON track(primary_artist_id,norm_title);
+CREATE TABLE artist(id TEXT PRIMARY KEY,name TEXT NOT NULL,norm_name TEXT NOT NULL,image_url TEXT,fetched_at INTEGER NOT NULL);
+CREATE TABLE album(id TEXT PRIMARY KEY,name TEXT NOT NULL,artists_display TEXT NOT NULL,image_url TEXT,release_year INTEGER,fetched_at INTEGER NOT NULL);
+CREATE TABLE playlist(id TEXT PRIMARY KEY,name TEXT NOT NULL,owner_name TEXT,image_url TEXT,snapshot_id TEXT NOT NULL,item_count INTEGER,items_readable INTEGER NOT NULL,items_snapshot_id TEXT,sort_order INTEGER NOT NULL);
+CREATE TABLE playlist_item(playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,position INTEGER NOT NULL,track_id TEXT NOT NULL,added_at INTEGER,PRIMARY KEY(playlist_id,position));
+CREATE TABLE library_item(kind TEXT NOT NULL CHECK(kind IN ('track','album')),id TEXT NOT NULL,added_at INTEGER NOT NULL,PRIMARY KEY(kind,id));
+CREATE INDEX library_recent ON library_item(kind,added_at DESC);
+CREATE TABLE radio_session(id INTEGER PRIMARY KEY,seed_kind TEXT NOT NULL,seed_id TEXT NOT NULL,adventurousness REAL NOT NULL,started_at INTEGER NOT NULL);
+CREATE TABLE play_event(id INTEGER PRIMARY KEY,track_id TEXT NOT NULL,artist_id TEXT NOT NULL,started_at INTEGER NOT NULL,played_ms INTEGER NOT NULL,duration_ms INTEGER NOT NULL,end_reason TEXT NOT NULL CHECK(end_reason IN ('completed','skipped','stopped')),source TEXT NOT NULL,radio_session_id INTEGER REFERENCES radio_session(id));
+CREATE INDEX play_track ON play_event(track_id,started_at);
+CREATE INDEX play_artist ON play_event(artist_id,started_at);
+CREATE TABLE similarity_cache(provider TEXT NOT NULL,kind TEXT NOT NULL,key TEXT NOT NULL,payload TEXT NOT NULL,fetched_at INTEGER NOT NULL,PRIMARY KEY(provider,kind,key));
+CREATE TABLE resolution(key TEXT PRIMARY KEY,spotify_id TEXT,confidence REAL NOT NULL,resolved_at INTEGER NOT NULL);
+CREATE TABLE sync_state(resource TEXT PRIMARY KEY,cursor TEXT,total INTEGER,synced_at INTEGER NOT NULL);
+CREATE TABLE setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);

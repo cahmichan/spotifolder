@@ -1,0 +1,6 @@
+{
+  "$schema":"https://schema.tauri.app/config/2","productName":"Spotifolder","version":"0.1.0","identifier":"com.spotifolder.app",
+  "build":{"beforeDevCommand":"npm run dev","devUrl":"http://127.0.0.1:1421","beforeBuildCommand":"npm run build","frontendDist":"../dist"},
+  "app":{"withGlobalTauri":false,"windows":[],"security":{"csp":"default-src 'self'; script-src 'self' https://sdk.scdn.co; frame-src https://sdk.scdn.co; img-src 'self' data: https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"}},
+  "bundle":{"active":false}
+}

@@ -1,0 +1,52 @@
+   Compiling spotifolder-core v0.0.1 (C:\Users\admin\Downloads\Spotifolder\src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.60s
+     Running unittests src\lib.rs (target\debug\deps\spotifolder_core-c0057b711debb048.exe)
+
+running 44 tests
+test history::tests::completion_and_explicit_skip ... ok
+test auth::tests::rfc_pkce_vector ... ok
+test library::tests::query_normalization_and_dates ... ok
+test auth::tests::callback_guard ... ok
+test queue::tests::duplicates_keep_occurrence_keys ... ok
+test queue::tests::native_previous_restores_upcoming ... ok
+test auth::tests::cached_token_works_during_browser_login ... ok
+test queue::tests::repeat_and_restore ... ok
+test queue::tests::radio_occurrences_keep_session_through_edit_restore_and_repeat ... ok
+test queue::tests::repeat_excludes_deleted_and_keeps_appended ... ok
+test queue::tests::shuffle_restore_respects_removal_and_insert ... ok
+test queue::tests::window_and_boundary_edits ... ok
+test db::tests::schema_atomic_and_idempotent ... ok
+test radio::evaluation::tests::listening_gate_and_percentage_points_are_required ... ok
+test radio::evaluation::tests::no_events_and_overlapping_cohorts_never_pass ... ok
+test radio::normalize::tests::versions_remain_distinct ... ok
+test radio::resolve::tests::bound_identity_keeps_ambiguity_and_rejects_unrelated_id ... ok
+test radio::normalize::tests::aliases ... ok
+test radio::resolve::tests::homonyms_and_live_rejected ... ok
+test radio::candidates::tests::unknown_track_uses_artist_fallback_but_network_errors_survive ... ok
+test radio::score::tests::familiar_and_unheard_terms_follow_slider ... ok
+test radio::score::tests::duplicates_and_spacing ... ok
+test radio::score::tests::title_dedup_survives_different_isrcs_and_refill_spacing ... ok
+test radio::service::tests::one_build_and_generation_cancellation ... ok
+test radio::service::tests::diversity_preserves_resolution_slots ... ok
+test spotify::scheduler::wire_tests::bodyless_writes_send_length_on_wire ... ok
+test spotify::scheduler::wire_tests::cancelled_cooldown_request_never_reaches_auth_or_network ... ok
+test spotify::scheduler::wire_tests::cooldown_rejects_every_lane_without_auth_network_or_waiting ... ok
+test spotify::scheduler::wire_tests::get_stays_bodyless_and_json_is_preserved ... ok
+test spotify::scheduler::wire_tests::offline_mode_never_authenticates_or_dispatches ... ok
+test spotify::scheduler::wire_tests::successful_control_reply_needs_no_json ... ok
+test windows_prefs::tests::media_keys_fire_only_on_press_and_ignore_other_keys ... ok
+test windows_prefs::tests::startup_quotes_spaces_and_rejects_extra_commands ... ok
+test library::tests::normalized_search_and_album_cache_are_network_free ... ok
+test history::tests::transitions_write_real_sql_rows_and_quit_flushes ... ok
+test lastfm::tests::production_cache_writes_ledger_and_expires_both_match_types ... ok
+test library::tests::local_search_preserves_unicode_order_limit_and_full_metadata ... ok
+test library::tests::saved_reconciliation_preserves_history_and_cached_launch ... ok
+test library::tests::saved_boundary_and_daily_removal_reconciliation ... ok
+test library::tests::unchanged_and_followed_playlists_make_zero_item_calls ... ok
+test library::tests::paged_playlist_replacement_preserves_duplicate_positions_and_failed_fetch ... ok
+test library::tests::unavailable_search_items_are_excluded_without_panicking ... ok
+test radio::service::tests::completed_seeds_exclude_skips_stops_and_other_sessions ... ok
+test radio::service::tests::production_cache_build_refill_and_failure_preserve_queue ... ok
+
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+

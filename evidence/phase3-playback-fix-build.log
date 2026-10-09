@@ -1,0 +1,23 @@
+
+> spotifolder@0.1.0 release
+> tauri build --features desktop --no-bundle
+
+        Info Looking up installed tauri packages to check mismatched versions...
+        Warn The bundle identifier "com.spotifolder.app" set in `"tauri.conf.json" identifier` ends with `.app`. This is not recommended because it conflicts with the application bundle extension on macOS.
+     Running beforeBuildCommand `npm run build`
+
+> spotifolder@0.1.0 build
+> tsc --noEmit && vite build
+
+vite v7.3.7 building client environment for production...
+transforming...
+✓ 18 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                  0.35 kB │ gzip:  0.26 kB
+dist/assets/index-crCJLlKg.css  11.38 kB │ gzip:  3.21 kB
+dist/assets/index-DVY74T7J.js   87.61 kB │ gzip: 28.67 kB
+✓ built in 791ms
+   Compiling spotifolder-core v0.0.1 (C:\Users\admin\Downloads\Spotifolder\src-tauri)
+    Finished `release` profile [optimized] target(s) in 3m 10s
+       Built application at: C:\Users\admin\Downloads\Spotifolder\src-tauri\target\release\spotifolder.exe

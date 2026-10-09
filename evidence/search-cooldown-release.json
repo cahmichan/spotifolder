@@ -1,0 +1,194 @@
+{
+  "prepared_at": "2026-10-07T17:41:25.3008415+08:00",
+  "workspace": "C:\\Users\\admin\\Downloads\\Spotifolder",
+  "binary": {
+    "path": "C:\\Users\\admin\\Downloads\\Spotifolder\\Spotifolder.exe",
+    "bytes": 17198080,
+    "sha256": "264901B7BA6639AEF8F4DCFE29E457845EA51DC0B24F55B9218CD1A80B012CF3",
+    "matches_build_executable": true
+  },
+  "baseline": "baselines/before-search-cooldown-fix-20261007",
+  "baseline_sha256": "8F9ACB7C941D365B149846F343C1D40EA594BE8644404D61B8522781F966B1D3",
+  "checks": {
+    "rust_library_tests": "51 passed",
+    "frontend_build": "passed",
+    "desktop_clippy_deny_warnings": "passed",
+    "native_release": "passed",
+    "packaged_executable_hash": "passed",
+    "browser_search": "passed; local fixture only",
+    "spotify_requests_made_by_verification": 0,
+    "lastfm_requests_made_by_verification": 0,
+    "native_app_launched_by_verification": false
+  },
+  "pending_acceptance": [
+    "actual Spotify search 429 reason and scope",
+    "audible playback after confirmed search quota",
+    "Radio generation and listening gates"
+  ],
+  "sources": [
+    {
+      "path": "src\\dev-preview.ts",
+      "sha256": "5DE3F1A3F8FCEC8DB438C8411B0BFC23BE21A5B9D2A0E600755038A54C1BE523"
+    },
+    {
+      "path": "src\\library.tsx",
+      "sha256": "F3DFEA05CFFA9ECD22AFB0882A884C65F13C4794C95C58B1655997FE90D6DC24"
+    },
+    {
+      "path": "src\\main.tsx",
+      "sha256": "30508B88DA4476D0B23308F704AFD13D043BE517262060F72B13BA84BDFA0B2D"
+    },
+    {
+      "path": "src\\queue-actions.tsx",
+      "sha256": "3AE61C9258C332D7E507D66979D12F5396BFC90A76447B30EA86B35FB1BDD323"
+    },
+    {
+      "path": "src\\radio.tsx",
+      "sha256": "91269476D8FE68AD6B264D99A3D0DCE9AE0B76699958077D0296B196991D10D1"
+    },
+    {
+      "path": "src\\state.ts",
+      "sha256": "398C778F81E8A893C6A2F7DD350C9306A08A88E94218486707627323F203BDB9"
+    },
+    {
+      "path": "src\\style.css",
+      "sha256": "B9D57F4BBA6EBCF8EE6B1606137264ACAA0404A2AE4985615C73DEE58404BF91"
+    },
+    {
+      "path": "src\\vite-env.d.ts",
+      "sha256": "65996936FBB042915F7B74A200FCDDE7E410F32A669B1AB9597CFAA4B0FADDB5"
+    },
+    {
+      "path": "src\\window-controls.ts",
+      "sha256": "0D2B31AB655936DE9BD42F8111339FAE308A7CBE62708902F1804A009CA64C42"
+    },
+    {
+      "path": "src\\windows-settings.tsx",
+      "sha256": "4C0596A2C3369471BE821C8B733277E494C43397C23FD602CC7D6C7F462E297D"
+    },
+    {
+      "path": "src\\player\\sdk.ts",
+      "sha256": "05861BD37C6ECC4D3E126AC98B73DFC20A5486B6A4B09AD57ED615A50A8A96D4"
+    },
+    {
+      "path": "src-tauri\\src\\auth.rs",
+      "sha256": "F160868957751025351E99B5F10A51A6DFF60086A0BDCAED0725BE56197BAC0F"
+    },
+    {
+      "path": "src-tauri\\src\\desktop.rs",
+      "sha256": "8C6AB85EFD97A25B597E53BB9D06296593E64519E69E79E083DEE4C762732EBD"
+    },
+    {
+      "path": "src-tauri\\src\\error.rs",
+      "sha256": "BF2C65C8C005061E2AFF20E05A1BB0DC5D70B48FE58E5DB60ACC7AB66227F339"
+    },
+    {
+      "path": "src-tauri\\src\\history.rs",
+      "sha256": "1796C09D65783A68C71FC219952762F165C6C01D228A33DF51CDF3098A8865D0"
+    },
+    {
+      "path": "src-tauri\\src\\lastfm.rs",
+      "sha256": "60009DC6D62A2C7352AE8A619A411F9108B478E97F32990D91FDBCA803E35331"
+    },
+    {
+      "path": "src-tauri\\src\\lib.rs",
+      "sha256": "97E967742BF984C4AB5ECAA6204985F30062B86FBD439173223F040C998F8C5C"
+    },
+    {
+      "path": "src-tauri\\src\\library.rs",
+      "sha256": "4F57839B58E49C72C88AB68C173FCA48F2B02127427E428FE0FD75C10BF09E99"
+    },
+    {
+      "path": "src-tauri\\src\\main.rs",
+      "sha256": "6B12EA21F08471D70A114979FA05D2927360DE31FC5D22D014874056A30C9AE8"
+    },
+    {
+      "path": "src-tauri\\src\\perf.rs",
+      "sha256": "9F7439F53C540B47F719AE514DA8B42C3FEFCECBFBF39D1C57FE172CE4A69094"
+    },
+    {
+      "path": "src-tauri\\src\\queue.rs",
+      "sha256": "564DD089FBDED0FA5A496E391EFC0E6632A0EFD2EDDF1FC5EED7CF41381F07F3"
+    },
+    {
+      "path": "src-tauri\\src\\windows_prefs.rs",
+      "sha256": "D5D6BB35F64D8EB11ED9D1680A1A9906C2D73CC6753BD6D4383056B75D21C5C3"
+    },
+    {
+      "path": "src-tauri\\src\\bin\\phase1_check.rs",
+      "sha256": "C275B79D26E661F52828A871690B12FCD1E2BB2FEC1AE71933D1C38976D74D59"
+    },
+    {
+      "path": "src-tauri\\src\\bin\\phase2_check.rs",
+      "sha256": "4418CBF3674962C82013948C1A4FF56935F4AF0C48C6F30FA8914D4F9443B817"
+    },
+    {
+      "path": "src-tauri\\src\\bin\\phase3_check.rs",
+      "sha256": "52C024128F9ADF96E74FCFD783A5B6C381BE6422269769DF8E435E15D7E9774A"
+    },
+    {
+      "path": "src-tauri\\src\\bin\\phase4_check.rs",
+      "sha256": "37475C054ADF8B21903AF3792C5C22043D5BD89DC13AC351F032AC295123A769"
+    },
+    {
+      "path": "src-tauri\\src\\bin\\phase6_check.rs",
+      "sha256": "E7BD056CFC14ED61727BABB538614140CDF0EE9E022BEF3FCB7D2CA1EB4622E5"
+    },
+    {
+      "path": "src-tauri\\src\\bin\\radio_cli.rs",
+      "sha256": "EC6962ABBE4A5D7D696E8BE81278EFECBC92D2FFD9516C8FC4060E48729B1E01"
+    },
+    {
+      "path": "src-tauri\\src\\db\\migrations.sql",
+      "sha256": "285D4BA12B9862C8CB642A4066D514DA9AE8D88B0439B22D683D17556E029854"
+    },
+    {
+      "path": "src-tauri\\src\\db\\mod.rs",
+      "sha256": "FCE1634DEBB7AB625B4018C299CD49BDAA0501FC2CE6394DD1982F42BC0FC41E"
+    },
+    {
+      "path": "src-tauri\\src\\radio\\candidates.rs",
+      "sha256": "58A7E22DE74D1302CD69B1FB523FECB87E98EE4CAC6E266BE776E45EF66DC65A"
+    },
+    {
+      "path": "src-tauri\\src\\radio\\evaluation.rs",
+      "sha256": "C3D578DD7DC99792DDEBFD02D35AA526B84AF98880C7D8BEFA4F1BE6206102FD"
+    },
+    {
+      "path": "src-tauri\\src\\radio\\mod.rs",
+      "sha256": "75E3749CE278C15EBE04F889CF16F0014B7EC1E4F85713E689DC8E62EB451571"
+    },
+    {
+      "path": "src-tauri\\src\\radio\\normalize.rs",
+      "sha256": "098665483E671818C38DCD1BCA6C3BC06E8A8D3D8FE60219123DCC5D649FBEAE"
+    },
+    {
+      "path": "src-tauri\\src\\radio\\resolve.rs",
+      "sha256": "35819E8CEA280E3F395B2650CAF35B4CF26C19AE498394FFBA54CA011882D73A"
+    },
+    {
+      "path": "src-tauri\\src\\radio\\score.rs",
+      "sha256": "D23AE8505F76B0EABA55D29A27C2A89CDD108E1DE0BF1B21EFD44E31AD0A4952"
+    },
+    {
+      "path": "src-tauri\\src\\radio\\service.rs",
+      "sha256": "E937C3CF534332AF5A86272E7D2FE18B62CFBB9CF85B55E0AE1341140C146D74"
+    },
+    {
+      "path": "src-tauri\\src\\spotify\\client.rs",
+      "sha256": "979ED43DF45D9646F1C5C248E35988C884550E186C167D3FABA722D78BD678DC"
+    },
+    {
+      "path": "src-tauri\\src\\spotify\\limits.rs",
+      "sha256": "6742046840EFB31B2731F27FFA404E7ED8DAAC2E6C543FE9A34A5101B7DF17EE"
+    },
+    {
+      "path": "src-tauri\\src\\spotify\\mod.rs",
+      "sha256": "E5DC3AA5499368342669A430618C9E87655EB097D828F5BE03086DED20CB2A46"
+    },
+    {
+      "path": "src-tauri\\src\\spotify\\scheduler.rs",
+      "sha256": "68E8D1A72C2CBDC2BD27EDA4F8BAB6A0725622848062FF39F76C27086C9791DE"
+    }
+  ]
+}

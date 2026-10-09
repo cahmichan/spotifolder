@@ -1,0 +1,130 @@
+{
+  "bytes": 16334336,
+  "timezone": "Asia/Singapore",
+  "date": "2026-10-07",
+  "native_build": "pass",
+  "sources": [
+    {
+      "path": "src\\vite-env.d.ts",
+      "sha256": "65996936FBB042915F7B74A200FCDDE7E410F32A669B1AB9597CFAA4B0FADDB5"
+    },
+    {
+      "path": "src\\style.css",
+      "sha256": "70E7E250FEC49520A3665DEA1956A900E9CC0953CE4B42BF0201DF598C40ECAC"
+    },
+    {
+      "path": "src\\state.ts",
+      "sha256": "F53E3EEC480E658928E9009045D31C6ECB120564161C0B648EB7856565D92887"
+    },
+    {
+      "path": "src-tauri/src\\spotify\\scheduler.rs",
+      "sha256": "A597FA0BE970D98073108CA0125D70CDC380C93B2467EDE53C4AD1D332015874"
+    },
+    {
+      "path": "src-tauri/src\\spotify\\mod.rs",
+      "sha256": "A6C7BC2FCC03AE67A26649531D8ADD639C4DCCC708984F7D875E73D599A3418F"
+    },
+    {
+      "path": "src-tauri/src\\spotify\\client.rs",
+      "sha256": "979ED43DF45D9646F1C5C248E35988C884550E186C167D3FABA722D78BD678DC"
+    },
+    {
+      "path": "src\\player\\sdk.ts",
+      "sha256": "D25D10466F8C8C9724400B44DB7DEEEC79B66D018076E05ACED5949D2C40EE13"
+    },
+    {
+      "path": "src\\main.tsx",
+      "sha256": "A5A92ACB800DB65CCC1185EA34ED223FEDA153767D0B0FE37B3D4865809DD459"
+    },
+    {
+      "path": "src\\library.tsx",
+      "sha256": "EAB9DF664C877BB3C3033C01AFB19F2B25E2ECE816D495F473B364F026D0D698"
+    },
+    {
+      "path": "src\\dev-preview.ts",
+      "sha256": "BB3CA0457CB49BA3A944299C79B244BFA50F90E3DC6A0D9BB51263F133E556DF"
+    },
+    {
+      "path": "src-tauri/src\\radio\\score.rs",
+      "sha256": "53CFB5FC8759B36EA7CE63D0E0BD6EEEE55F86241DBF743D80B68F0F6A610584"
+    },
+    {
+      "path": "src-tauri/src\\radio\\resolve.rs",
+      "sha256": "80A27C0A059307E2C2E4E08E3FB1768CD17FAC4CA8B2D2FC8CF5E84CD49D3DE3"
+    },
+    {
+      "path": "src-tauri/src\\radio\\normalize.rs",
+      "sha256": "098665483E671818C38DCD1BCA6C3BC06E8A8D3D8FE60219123DCC5D649FBEAE"
+    },
+    {
+      "path": "src-tauri/src\\radio\\mod.rs",
+      "sha256": "E14FA45F7AA8E323EC1A91501628CE5B5A5A4A928080A008F2088760226D1355"
+    },
+    {
+      "path": "src-tauri/src\\radio\\candidates.rs",
+      "sha256": "0C290F323F3BEC03897E489B867E9C81177EE9C898BEEA24AAFBD06085A7AE5F"
+    },
+    {
+      "path": "src-tauri/src\\queue.rs",
+      "sha256": "B685DDA04D1A797B0990F5E05888B35BC022F0344DB488BC4C1AE1365415A7CA"
+    },
+    {
+      "path": "src-tauri/src\\perf.rs",
+      "sha256": "9F7439F53C540B47F719AE514DA8B42C3FEFCECBFBF39D1C57FE172CE4A69094"
+    },
+    {
+      "path": "src-tauri/src\\main.rs",
+      "sha256": "6B12EA21F08471D70A114979FA05D2927360DE31FC5D22D014874056A30C9AE8"
+    },
+    {
+      "path": "src-tauri/src\\library.rs",
+      "sha256": "D7B8FDBB8D87EB8E6600FBF709969E180ACF0C52CAFD4DC54962665964671CF4"
+    },
+    {
+      "path": "src-tauri/src\\lib.rs",
+      "sha256": "502BF50F8D674623164DA60E6FD78366F85EF1430B203FB3B1A8D86025C66489"
+    },
+    {
+      "path": "src-tauri/src\\lastfm.rs",
+      "sha256": "D134920A600A773AD13C5D81AE9C4838B61070322B8EE77E9BFB222DA1FEF429"
+    },
+    {
+      "path": "src-tauri/src\\history.rs",
+      "sha256": "B7C8207E510BB9EF1233EFCF43E0800AD8EA39889D4BEB7D763E1D59243CCD72"
+    },
+    {
+      "path": "src-tauri/src\\error.rs",
+      "sha256": "BF2C65C8C005061E2AFF20E05A1BB0DC5D70B48FE58E5DB60ACC7AB66227F339"
+    },
+    {
+      "path": "src-tauri/src\\desktop.rs",
+      "sha256": "02632A3D2872871976FF043654B42B9EBB50C40C83C63B6A13AF52ADBEE02489"
+    },
+    {
+      "path": "src-tauri/src\\db\\mod.rs",
+      "sha256": "FCE1634DEBB7AB625B4018C299CD49BDAA0501FC2CE6394DD1982F42BC0FC41E"
+    },
+    {
+      "path": "src-tauri/src\\db\\migrations.sql",
+      "sha256": "285D4BA12B9862C8CB642A4066D514DA9AE8D88B0439B22D683D17556E029854"
+    },
+    {
+      "path": "src-tauri/src\\bin\\radio_cli.rs",
+      "sha256": "AB5AC01B677EC4CCCFFEE83AF7626E7C3F93407A38CC25D356B06E7993A163F6"
+    },
+    {
+      "path": "src-tauri/src\\bin\\phase2_check.rs",
+      "sha256": "4418CBF3674962C82013948C1A4FF56935F4AF0C48C6F30FA8914D4F9443B817"
+    },
+    {
+      "path": "src-tauri/src\\bin\\phase1_check.rs",
+      "sha256": "C275B79D26E661F52828A871690B12FCD1E2BB2FEC1AE71933D1C38976D74D59"
+    },
+    {
+      "path": "src-tauri/src\\auth.rs",
+      "sha256": "F160868957751025351E99B5F10A51A6DFF60086A0BDCAED0725BE56197BAC0F"
+    }
+  ],
+  "executable": "C:\\Users\\admin\\Downloads\\Spotifolder\\src-tauri\\target\\release\\spotifolder.exe",
+  "sha256": "E10D6D3D8BB253E04E610FAF0987648BE44F02571ADA829D773D3CB5B6CDD10F"
+}

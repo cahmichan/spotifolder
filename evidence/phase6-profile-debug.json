@@ -1,0 +1,77 @@
+{
+  "production_database": "read-only source; all work uses a temporary copy",
+  "real_cache": {
+    "counts": {
+      "liked": 1720,
+      "play_events": 21,
+      "playlists": 19,
+      "radio_sessions": 0,
+      "tracks": 1846
+    },
+    "liked_collection": {
+      "max_ms": 20.0125,
+      "p50_ms": 13.866399999999999,
+      "p95_ms": 16.237000000000002,
+      "payload_bytes": 519900,
+      "samples": 50
+    },
+    "liked_query_plan": [
+      "SEARCH l USING INDEX library_recent (kind=?)",
+      "SEARCH t USING INDEX sqlite_autoindex_track_1 (id=?)"
+    ],
+    "local_search": {
+      "max_ms": 14.160499999999999,
+      "p50_ms": 11.6109,
+      "p95_ms": 13.173,
+      "payload_bytes": 4693,
+      "samples": 50
+    },
+    "saved_queue_bytes": 9178,
+    "scope": "copied cache; excludes native startup, SDK and playback",
+    "snapshot": {
+      "max_ms": 5.2261,
+      "p50_ms": 3.4709,
+      "p95_ms": 4.4431,
+      "payload_bytes": 12547,
+      "samples": 50
+    },
+    "spotify_calls": 0
+  },
+  "synthetic_10000": {
+    "counts": {
+      "liked": 10000,
+      "play_events": 0,
+      "playlists": 0,
+      "radio_sessions": 0,
+      "tracks": 10000
+    },
+    "liked_collection": {
+      "max_ms": 115.8278,
+      "p50_ms": 68.60470000000001,
+      "p95_ms": 97.4479,
+      "payload_bytes": 1908950,
+      "samples": 50
+    },
+    "liked_query_plan": [
+      "SEARCH l USING INDEX library_recent (kind=?)",
+      "SEARCH t USING INDEX sqlite_autoindex_track_1 (id=?)"
+    ],
+    "local_search": {
+      "max_ms": 100.4685,
+      "p50_ms": 68.1487,
+      "p95_ms": 98.4535,
+      "payload_bytes": 2,
+      "samples": 50
+    },
+    "saved_queue_bytes": 0,
+    "scope": "copied cache; excludes native startup, SDK and playback",
+    "snapshot": {
+      "max_ms": 24.6871,
+      "p50_ms": 10.1344,
+      "p95_ms": 17.840000000000003,
+      "payload_bytes": 81,
+      "samples": 50
+    },
+    "spotify_calls": 0
+  }
+}

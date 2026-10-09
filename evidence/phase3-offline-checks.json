@@ -1,0 +1,21 @@
+{
+  "rust_library_tests": {
+    "result": "pass",
+    "count": 37,
+    "log": "evidence/phase3-rust-tests.log"
+  },
+  "core_all_targets_clippy": {
+    "result": "pass",
+    "log": "evidence/phase3-core-clippy.log"
+  },
+  "desktop_release_clippy": {
+    "result": "pass",
+    "log": "evidence/phase3-desktop-clippy.log"
+  },
+  "frontend_build": "pass",
+  "browser_scrollbar": "pass",
+  "native_scrollbar": "unverified",
+  "real_listening_sessions": 0,
+  "source_hashes": "evidence/phase3-verified-sources.json",
+  "validation_tool_build": "pass"
+}

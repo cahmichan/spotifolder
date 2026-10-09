@@ -1,0 +1,100 @@
+{
+  "prepared_at": "2026-10-07T16:33:22.8995465+08:00",
+  "workspace": "C:\\Users\\admin\\Downloads\\Spotifolder",
+  "binary": {
+    "path": "C:\\Users\\admin\\Downloads\\Spotifolder\\Spotifolder.exe",
+    "bytes": 17111040,
+    "sha256": "8F9ACB7C941D365B149846F343C1D40EA594BE8644404D61B8522781F966B1D3",
+    "matches_build_executable": true
+  },
+  "offline_shortcut": {
+    "target": "C:\\Users\\admin\\Downloads\\Spotifolder\\Spotifolder.exe",
+    "arguments": "--offline",
+    "working_directory": "C:\\Users\\admin\\Downloads\\Spotifolder"
+  },
+  "baseline": "baselines/before-portable-fullscreen-20261007",
+  "baseline_sha256": "837E3C4A8DD40AD024AE663C9622D3DB2D92807EEF690BC165D3CB87A3D00E43",
+  "checks": {
+    "frontend_build": "passed",
+    "desktop_check": "passed",
+    "desktop_release_clippy_deny_warnings": "passed",
+    "native_release": "passed",
+    "package_hash_and_shortcut": "passed",
+    "powershell_scripts_parse": "passed",
+    "browser_settings_layout": "passed; fixture only",
+    "native_app_launched_by_verification": false,
+    "spotify_requests_made_by_verification": 0,
+    "lastfm_requests_made_by_verification": 0,
+    "existing_app_left_running": true
+  },
+  "pending_acceptance": [
+    "standalone native launch",
+    "native fullscreen/maximize visual check"
+  ],
+  "sources": [
+    {
+      "path": "src\\dev-preview.ts",
+      "sha256": "5DE3F1A3F8FCEC8DB438C8411B0BFC23BE21A5B9D2A0E600755038A54C1BE523"
+    },
+    {
+      "path": "src\\library.tsx",
+      "sha256": "2340A9DD633B732F687B0CC2F2BE9230864EB48E6DA26D7F5032C8686A904505"
+    },
+    {
+      "path": "src\\main.tsx",
+      "sha256": "30508B88DA4476D0B23308F704AFD13D043BE517262060F72B13BA84BDFA0B2D"
+    },
+    {
+      "path": "src\\queue-actions.tsx",
+      "sha256": "3AE61C9258C332D7E507D66979D12F5396BFC90A76447B30EA86B35FB1BDD323"
+    },
+    {
+      "path": "src\\radio.tsx",
+      "sha256": "91269476D8FE68AD6B264D99A3D0DCE9AE0B76699958077D0296B196991D10D1"
+    },
+    {
+      "path": "src\\state.ts",
+      "sha256": "398C778F81E8A893C6A2F7DD350C9306A08A88E94218486707627323F203BDB9"
+    },
+    {
+      "path": "src\\style.css",
+      "sha256": "B9D57F4BBA6EBCF8EE6B1606137264ACAA0404A2AE4985615C73DEE58404BF91"
+    },
+    {
+      "path": "src\\vite-env.d.ts",
+      "sha256": "65996936FBB042915F7B74A200FCDDE7E410F32A669B1AB9597CFAA4B0FADDB5"
+    },
+    {
+      "path": "src\\window-controls.ts",
+      "sha256": "0D2B31AB655936DE9BD42F8111339FAE308A7CBE62708902F1804A009CA64C42"
+    },
+    {
+      "path": "src\\windows-settings.tsx",
+      "sha256": "4C0596A2C3369471BE821C8B733277E494C43397C23FD602CC7D6C7F462E297D"
+    },
+    {
+      "path": "src\\player\\sdk.ts",
+      "sha256": "05861BD37C6ECC4D3E126AC98B73DFC20A5486B6A4B09AD57ED615A50A8A96D4"
+    },
+    {
+      "path": "src-tauri\\capabilities\\main.json",
+      "sha256": "40D6E77F0BDD9646F5048C9D648EDFD9B1790017E73782FB39A2BCFB18E06B18"
+    },
+    {
+      "path": "scripts\\app.ps1",
+      "sha256": "496B92BE44622A53C739EE763DDC67D0F6E577CB53AB323C4F88CEDDA8022BD0"
+    },
+    {
+      "path": "scripts\\package.ps1",
+      "sha256": "C6B7D2E44A53D89269A5024CC597A91385AED08504498B4258508404681996DB"
+    },
+    {
+      "path": "scripts\\mem.ps1",
+      "sha256": "EC2BC9D8443CA210940A7D079CD18DA3E0C496E422158A82CC7E50D427364096"
+    },
+    {
+      "path": "src-tauri\\tauri.conf.json",
+      "sha256": "691F210EA75E3DA27411AB2465E069237227A3FC795F8BCC7C7370B562D9291E"
+    }
+  ]
+}

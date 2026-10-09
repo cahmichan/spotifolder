@@ -1,0 +1,13 @@
+# Direct executable and fullscreen — 2026-10-07
+
+Spotifolder was already a native Tauri Windows executable; the `.cmd` files were launch conveniences. `scripts/package.ps1` now copies the release to **Spotifolder.exe** in the workspace root, verifies SHA-256 equality, and creates **Spotifolder Offline.lnk** with `--offline`. `scripts/app.ps1` publishes/launches the root executable too. Different existing root executables are retained with timestamps before replacement; running app processes are not terminated. Build once with `npm run release`, then publish with `./scripts/package.ps1`. Node/Rust are build requirements, not launch requirements. WebView2 remains required on the machine.
+
+The executable embeds its frontend and build configuration and keeps the same app identity, credential storage and AppData cache. This is a directly runnable app, not an installer package. No system shortcut, registry entry, startup setting or Spotify state was changed during verification.
+
+The existing native window has standard decorations and supports title-bar maximize. Added F11 toggle and a Settings fullscreen button using the installed Tauri window API. Escape exits fullscreen when neither search nor link entry is open. Dialog Escape handling runs first, allowing a subsequent Escape to exit fullscreen. Repeated F11 keydown events are ignored. The capability grants only querying/toggling fullscreen for the main window; no general shell/process permission was added. Errors use the existing visible error UI.
+
+Frontend build, desktop check, script parsing and final native release/desktop release Clippy pass; see `evidence/portable-fullscreen-release.json`. No additional model tests were added for this window-control change. Browser preview verifies the new Settings control and text only. Native fullscreen/maximize visual acceptance and a standalone launch remain unverified because native UI control is unavailable and the user's existing listening session was left running. No Spotify or Last.fm requests were made for verification.
+
+Baseline: `baselines/before-portable-fullscreen-20261007/`, executable SHA-256 `837E3C4A8DD40AD024AE663C9622D3DB2D92807EEF690BC165D3CB87A3D00E43`. The previous running build executable is retained as `src-tauri/target/release/spotifolder-before-fullscreen-20261007.exe`. The Add to queue receipt remains historical; the new candidate includes that feature unchanged.
+
+To try the new version, close the current app when ready, double-click **Spotifolder.exe**, and press F11. Press F11 again or Escape to return. A second instance focuses the existing application, so closing the old instance is necessary to load the new code.

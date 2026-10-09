@@ -1,0 +1,177 @@
+[
+  {
+    "epoch_ms": 1791344038224.2573,
+    "launch_id": 1791344038150.7788,
+    "mark": "db_open",
+    "process_ms": 73.48209999999999,
+    "value_ms": 73.46289999999999
+  },
+  {
+    "epoch_ms": 1791344039249.1453,
+    "launch_id": 1791344038150.7788,
+    "mark": "first_paint",
+    "process_ms": 1098.3681000000001,
+    "value_ms": 204.0
+  },
+  {
+    "epoch_ms": 1791344039249.3242,
+    "launch_id": 1791344038150.7788,
+    "mark": "requests_at_first_paint",
+    "process_ms": 1098.5462,
+    "value_ms": 0.0
+  },
+  {
+    "epoch_ms": 1791344039250.5693,
+    "launch_id": 1791344038150.7788,
+    "mark": "interactive",
+    "process_ms": 1099.7914,
+    "value_ms": 210.20000004768372
+  },
+  {
+    "epoch_ms": 1791344039387.3157,
+    "launch_id": 1791344038150.7788,
+    "mark": "cached_library",
+    "process_ms": 1236.5392,
+    "value_ms": 348.5
+  },
+  {
+    "epoch_ms": 1791344040510.3513,
+    "launch_id": 1791344038150.7788,
+    "mark": "cached_library",
+    "process_ms": 2359.5738,
+    "value_ms": 1472.2000000476835
+  },
+  {
+    "epoch_ms": 1791344041092.264,
+    "launch_id": 1791344038150.7788,
+    "mark": "sdk_ready",
+    "process_ms": 2941.4864000000002,
+    "value_ms": 2053.900000095367
+  },
+  {
+    "epoch_ms": 1791344048752.3838,
+    "launch_id": 1791344038150.7788,
+    "mark": "window_reissue",
+    "process_ms": 10601.6058,
+    "value_ms": 0.0
+  },
+  {
+    "epoch_ms": 1791344052878.8643,
+    "launch_id": 1791344038150.7788,
+    "mark": "play_latency",
+    "process_ms": 14728.086299999999,
+    "value_ms": 5108.700000047684
+  },
+  {
+    "epoch_ms": 1791344055252.7092,
+    "launch_id": 1791344038150.7788,
+    "mark": "window_reissue",
+    "process_ms": 17101.932699999998,
+    "value_ms": 0.0
+  },
+  {
+    "epoch_ms": 1791344056962.3584,
+    "launch_id": 1791344038150.7788,
+    "mark": "play_latency",
+    "process_ms": 18811.580599999998,
+    "value_ms": 2496.800000190735
+  },
+  {
+    "epoch_ms": 1791344061306.4983,
+    "launch_id": 1791344038150.7788,
+    "mark": "play_latency",
+    "process_ms": 23155.720299999997,
+    "value_ms": 960.2999999523164
+  },
+  {
+    "epoch_ms": 1791344061326.285,
+    "launch_id": 1791344038150.7788,
+    "mark": "window_reissue",
+    "process_ms": 23175.5073,
+    "value_ms": 0.0
+  },
+  {
+    "epoch_ms": 1791344062687.2812,
+    "launch_id": 1791344038150.7788,
+    "mark": "play_latency",
+    "process_ms": 24536.5037,
+    "value_ms": 500.2999999523163
+  },
+  {
+    "epoch_ms": 1791344062813.515,
+    "launch_id": 1791344038150.7788,
+    "mark": "window_reissue",
+    "process_ms": 24662.7383,
+    "value_ms": 0.0
+  },
+  {
+    "epoch_ms": 1791344066847.1375,
+    "launch_id": 1791344038150.7788,
+    "mark": "play_latency",
+    "process_ms": 28696.3595,
+    "value_ms": 631.6999998092651
+  },
+  {
+    "epoch_ms": 1791344076485.757,
+    "launch_id": 1791344038150.7788,
+    "mark": "window_reissue",
+    "process_ms": 38334.9791,
+    "value_ms": 0.0
+  },
+  {
+    "epoch_ms": 1791344078488.3347,
+    "launch_id": 1791344038150.7788,
+    "mark": "play_latency",
+    "process_ms": 40337.5568,
+    "value_ms": 2802.399999856949
+  },
+  {
+    "epoch_ms": 1791344096951.3647,
+    "launch_id": 1791344038150.7788,
+    "mark": "play_latency",
+    "process_ms": 58800.5869,
+    "value_ms": 1578.1000001430511
+  },
+  {
+    "epoch_ms": 1791344098700.493,
+    "launch_id": 1791344038150.7788,
+    "mark": "play_latency",
+    "process_ms": 60549.7151,
+    "value_ms": 953.5
+  },
+  {
+    "epoch_ms": 1791344098810.3208,
+    "launch_id": 1791344038150.7788,
+    "mark": "window_reissue",
+    "process_ms": 60659.543300000005,
+    "value_ms": 0.0
+  },
+  {
+    "epoch_ms": 1791344099178.3574,
+    "launch_id": 1791344038150.7788,
+    "mark": "play_latency",
+    "process_ms": 61027.579600000005,
+    "value_ms": 277.90000009536743
+  },
+  {
+    "epoch_ms": 1791344099300.7668,
+    "launch_id": 1791344038150.7788,
+    "mark": "window_reissue",
+    "process_ms": 61149.9892,
+    "value_ms": 0.0
+  },
+  {
+    "epoch_ms": 1791344104924.716,
+    "launch_id": 1791344038150.7788,
+    "mark": "window_reissue",
+    "process_ms": 66773.9386,
+    "value_ms": 0.0
+  },
+  {
+    "epoch_ms": 1791344106470.045,
+    "launch_id": 1791344038150.7788,
+    "mark": "play_latency",
+    "process_ms": 68319.2669,
+    "value_ms": 2467.699999809265
+  }
+]

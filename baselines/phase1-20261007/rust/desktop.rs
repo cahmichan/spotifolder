@@ -1,0 +1,474 @@
+use spotifolder_core::{
+    auth::Auth,
+    db::Db,
+    error::{AppError, Result},
+    history::Recorder,
+    perf::Perf,
+    queue::{valid_id, Queue, Repeat, Track},
+    spotify::{client::Client, Scheduler},
+};
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+use tauri::{Emitter, Manager, WebviewUrl};
+use tauri_plugin_opener::OpenerExt;
+struct State {
+    auth: Arc<Auth>,
+    client: Client,
+    db: Db,
+    queue: tokio::sync::Mutex<Queue>,
+    recorder: Mutex<Recorder>,
+    device: Mutex<Option<String>>,
+    player: Mutex<Option<PlayerState>>,
+    position_at: Mutex<Instant>,
+    awaiting: Mutex<Option<(String, u64, Instant)>>,
+    perf: Perf,
+}
+#[derive(Clone, serde::Deserialize)]
+struct PlayerState {
+    track: Track,
+    position: u64,
+    paused: bool,
+    loading: bool,
+    rollover: bool,
+    #[serde(default)]
+    ended: bool,
+    #[serde(default)]
+    step: Option<String>,
+}
+fn persist(s: &State, q: &Queue) -> Result<()> {
+    s.db.set(
+        "queue",
+        &serde_json::to_string(q).map_err(|_| AppError::from("Cannot serialize queue"))?,
+    )?;
+    Ok(())
+}
+fn emit(app: &tauri::AppHandle, q: &Queue) {
+    let _ = app.emit("queue_changed", q);
+}
+fn current_position(s: &State) -> u64 {
+    let player = s.player.lock().unwrap();
+    player.as_ref().map_or(0, |p| {
+        let elapsed = if p.paused || p.loading {
+            0
+        } else {
+            s.position_at.lock().unwrap().elapsed().as_millis() as u64
+        };
+        p.position.saturating_add(elapsed).min(p.track.duration_ms)
+    })
+}
+async fn issue(s: &State, q: &mut Queue, position: u64, transfer: bool) -> Result<()> {
+    let device = s
+        .device
+        .lock()
+        .map_err(|_| AppError::from("Device unavailable"))?
+        .clone()
+        .ok_or_else(|| AppError::from("Connect the player first"))?;
+    let mut next = q.clone();
+    next.build_window();
+    let uris = next.window.iter().map(|e| e.track.uri()).collect();
+    s.client
+        .issue(
+            &device,
+            uris,
+            position,
+            transfer,
+            if next.repeat == Repeat::One {
+                "track"
+            } else {
+                "off"
+            },
+        )
+        .await?;
+    if let Some(e) = &next.current {
+        *s.awaiting.lock().unwrap() = Some((e.track.id.clone(), position, Instant::now()));
+    }
+    *q = next;
+    persist(s, q)?;
+    s.perf.mark("window_reissue", position as f64).ok();
+    Ok(())
+}
+#[tauri::command]
+fn auth_status(s: tauri::State<State>) -> bool {
+    s.auth.has_login()
+}
+#[tauri::command]
+async fn access_token(s: tauri::State<'_, State>) -> Result<String> {
+    Ok(s.auth.access_token().await?)
+}
+#[tauri::command]
+async fn login(app: tauri::AppHandle, s: tauri::State<'_, State>) -> Result<()> {
+    s.auth
+        .login(move |url| {
+            app.opener()
+                .open_url(url, None::<&str>)
+                .map_err(|_| "Cannot open login browser".into())
+        })
+        .await?;
+    s.db.set(
+        "auth_granted_at",
+        &spotifolder_core::lastfm::now_ms().to_string(),
+    )?;
+    Ok(())
+}
+#[tauri::command]
+async fn logout(s: tauri::State<'_, State>) -> Result<()> {
+    s.auth.cancel_login();
+    s.auth.logout().await?;
+    s.recorder
+        .lock()
+        .map_err(|_| AppError::from("History unavailable"))?
+        .close(&s.db, "stopped")?;
+    *s.device.lock().unwrap() = None;
+    Ok(())
+}
+#[tauri::command]
+fn cancel_login(s: tauri::State<State>) {
+    s.auth.cancel_login();
+}
+#[tauri::command]
+async fn bootstrap(s: tauri::State<'_, State>) -> Result<serde_json::Value> {
+    Ok(
+        serde_json::json!({"queue":*s.queue.lock().await,"volume":s.db.setting("volume")?.and_then(|v|v.parse::<f64>().ok()).unwrap_or(0.5),"view":s.db.setting("last_view")?.unwrap_or("library".into()),"auth_granted_at":s.db.setting("auth_granted_at")?.and_then(|v|v.parse::<i64>().ok())}),
+    )
+}
+#[tauri::command]
+fn device_ready(id: Option<String>, s: tauri::State<State>) -> Result<()> {
+    if id.as_ref().is_some_and(|v| v.is_empty() || v.len() > 128) {
+        return Err("Invalid device".into());
+    }
+    *s.device
+        .lock()
+        .map_err(|_| AppError::from("Device lock failed"))? = id;
+    Ok(())
+}
+#[tauri::command]
+async fn load_tracks(
+    ids: Vec<String>,
+    album: bool,
+    mode: String,
+    app: tauri::AppHandle,
+    s: tauri::State<'_, State>,
+) -> Result<()> {
+    if ids.is_empty()
+        || ids.len() > 100
+        || !ids.iter().all(|id| valid_id(id))
+        || !["replace", "append", "next"].contains(&mode.as_str())
+        || album && ids.len() != 1
+    {
+        return Err("Enter up to 100 valid Spotify track links, or one album".into());
+    }
+    let mut tracks = Vec::new();
+    if album {
+        tracks = s.client.album(&ids[0]).await?;
+    } else {
+        for id in ids {
+            tracks.push(s.client.track(&id).await?);
+        }
+    }
+    s.db.tracks(tracks.clone())?;
+    let mut q = s.queue.lock().await;
+    let mut next = q.clone();
+    if mode == "replace" {
+        next.replace(tracks);
+        issue(&s, &mut next, 0, true).await?;
+        s.recorder.lock().unwrap().close(&s.db, "skipped")?;
+    } else {
+        next.append(tracks, mode == "next");
+        let position = current_position(&s);
+        let near =
+            s.player.lock().unwrap().as_ref().is_some_and(|p| {
+                !p.paused && p.track.duration_ms.saturating_sub(position) <= 10000
+            });
+        if mode == "next" && near {
+            issue(&s, &mut next, position, false).await?;
+        }
+    }
+    persist(&s, &next)?;
+    *q = next;
+    emit(&app, &q);
+    Ok(())
+}
+#[tauri::command]
+async fn queue_action(
+    action: String,
+    key: Option<u64>,
+    delta: Option<i32>,
+    app: tauri::AppHandle,
+    s: tauri::State<'_, State>,
+) -> Result<()> {
+    let mut q = s.queue.lock().await;
+    let mut next = q.clone();
+    match action.as_str() {
+        "remove" => next.remove(key.ok_or_else(|| AppError::from("Select a track"))?),
+        "move" => next.move_by(
+            key.ok_or_else(|| AppError::from("Select a track"))?,
+            delta.unwrap_or(0).clamp(-1, 1),
+        ),
+        "clear" => next.clear(),
+        "shuffle" => next.toggle_shuffle(),
+        "repeat" => {
+            next.repeat = match next.repeat {
+                Repeat::Off => Repeat::All,
+                Repeat::All => Repeat::One,
+                Repeat::One => Repeat::Off,
+            };
+            let device = s.device.lock().unwrap().clone();
+            if let Some(d) = device {
+                s.client
+                    .scheduler
+                    .request(
+                        spotifolder_core::spotify::Priority::Playback,
+                        spotifolder_core::spotify::Method::PUT,
+                        "/me/player/repeat",
+                        vec![
+                            ("device_id".into(), d),
+                            (
+                                "state".into(),
+                                if next.repeat == Repeat::One {
+                                    "track"
+                                } else {
+                                    "off"
+                                }
+                                .into(),
+                            ),
+                        ],
+                        None,
+                    )
+                    .await?;
+            }
+        }
+        "play" => {
+            if !next.select(key.ok_or_else(|| AppError::from("Select a track"))?) {
+                return Err("Track is no longer in the queue".into());
+            }
+            issue(&s, &mut next, 0, true).await?;
+            s.recorder.lock().unwrap().close(&s.db, "skipped")?;
+        }
+        "resume" => {
+            let pos = current_position(&s);
+            issue(&s, &mut next, pos, true).await?;
+        }
+        "next" => {
+            if !next.advance() {
+                return Err("End of queue".into());
+            }
+            issue(&s, &mut next, 0, false).await?;
+            s.recorder.lock().unwrap().close(&s.db, "skipped")?;
+        }
+        "previous" => {
+            if !next.previous() {
+                return Err("No previous track".into());
+            }
+            issue(&s, &mut next, 0, false).await?;
+            s.recorder.lock().unwrap().close(&s.db, "skipped")?;
+        }
+        _ => return Err("Unknown queue action".into()),
+    }
+    persist(&s, &next)?;
+    *q = next;
+    emit(&app, &q);
+    Ok(())
+}
+#[tauri::command]
+async fn step(direction: String, s: tauri::State<'_, State>) -> Result<bool> {
+    s.recorder.lock().unwrap().skip();
+    let q = s.queue.lock().await;
+    if s.awaiting.lock().unwrap().is_some() {
+        return Ok(false);
+    }
+    Ok(match direction.as_str() {
+        "next" => q.window_cursor + 1 < q.window.len(),
+        "previous" => q.window_cursor > 0,
+        _ => return Err("Invalid direction".into()),
+    })
+}
+#[tauri::command]
+async fn report_player_state(
+    value: PlayerState,
+    app: tauri::AppHandle,
+    s: tauri::State<'_, State>,
+) -> Result<()> {
+    if !valid_id(&value.track.id) || value.position > value.track.duration_ms.saturating_add(10000)
+    {
+        return Err("Invalid player state".into());
+    }
+    if value.loading {
+        return Ok(());
+    }
+    let mut q = s.queue.lock().await;
+    {
+        let mut awaiting = s.awaiting.lock().unwrap();
+        if let Some((id, position, since)) = &*awaiting {
+            if since.elapsed().as_secs() < 5
+                && (value.track.id != *id
+                    || value.position.abs_diff(*position)
+                        > 5000 + since.elapsed().as_millis() as u64)
+            {
+                return Ok(());
+            }
+            *awaiting = None;
+        }
+    }
+    if value.ended
+        && q.current
+            .as_ref()
+            .is_some_and(|e| e.track.id == value.track.id)
+    {
+        s.recorder.lock().unwrap().close(&s.db, "completed")?;
+        if q.repeat == Repeat::All {
+            let mut next = q.clone();
+            next.advance();
+            issue(&s, &mut next, 0, false).await?;
+            *q = next;
+            emit(&app, &q);
+        }
+        return Ok(());
+    }
+    let current = q
+        .current
+        .as_ref()
+        .is_some_and(|e| e.track.id == value.track.id);
+    let rollover =
+        (value.rollover && q.repeat != Repeat::One) || value.step.as_deref() == Some("next");
+    let changed = if value.step.as_deref() == Some("previous") {
+        q.previous()
+    } else {
+        q.observe(&value.track.id, rollover)
+    };
+    if !current && !changed {
+        return Ok(());
+    }
+    if changed
+        && q.current
+            .as_ref()
+            .is_none_or(|e| e.track.id != value.track.id)
+    {
+        if q.current.is_some() {
+            issue(&s, &mut q, 0, false).await?;
+        } else {
+            let d = s.device.lock().unwrap().clone();
+            if let Some(d) = d {
+                s.client
+                    .scheduler
+                    .request(
+                        spotifolder_core::spotify::Priority::Playback,
+                        spotifolder_core::spotify::Method::PUT,
+                        "/me/player/pause",
+                        vec![("device_id".into(), d)],
+                        None,
+                    )
+                    .await?;
+                s.recorder.lock().unwrap().close(&s.db, "completed")?;
+            }
+        }
+        persist(&s, &q)?;
+        emit(&app, &q);
+        return Ok(());
+    }
+    let track = q
+        .current
+        .as_ref()
+        .map_or_else(|| value.track.clone(), |e| e.track.clone());
+    s.recorder.lock().unwrap().observe(
+        &s.db,
+        track,
+        value.position,
+        value.paused,
+        value.rollover || value.step.is_some(),
+    )?;
+    *s.player.lock().unwrap() = Some(value.clone());
+    *s.position_at.lock().unwrap() = Instant::now();
+    if changed {
+        if q.dirty || q.needs_refill() {
+            issue(&s, &mut q, value.position, false).await?;
+            if value.paused {
+                let device = s.device.lock().unwrap().clone();
+                if let Some(d) = device {
+                    s.client
+                        .scheduler
+                        .request(
+                            spotifolder_core::spotify::Priority::Playback,
+                            spotifolder_core::spotify::Method::PUT,
+                            "/me/player/pause",
+                            vec![("device_id".into(), d)],
+                            None,
+                        )
+                        .await?;
+                }
+            }
+        }
+        persist(&s, &q)?;
+        emit(&app, &q);
+    }
+    Ok(())
+}
+#[tauri::command]
+async fn liked(id: String, s: tauri::State<'_, State>) -> Result<bool> {
+    let liked = s.client.liked(&id).await?;
+    s.db.like(&id, liked)?;
+    Ok(liked)
+}
+#[tauri::command]
+async fn like(id: String, liked: bool, s: tauri::State<'_, State>) -> Result<()> {
+    s.client.like(&id, liked).await?;
+    s.db.like(&id, liked)?;
+    Ok(())
+}
+#[tauri::command]
+fn setting(key: String, value: String, s: tauri::State<State>) -> Result<()> {
+    let valid = match key.as_str() {
+        "volume" => value
+            .parse::<f64>()
+            .is_ok_and(|v| v.is_finite() && (0.0..=1.0).contains(&v)),
+        "last_view" => {
+            ["library", "queue", "radio", "history", "settings", "now"].contains(&value.as_str())
+        }
+        _ => false,
+    };
+    if !valid {
+        return Err("Invalid preference".into());
+    }
+    s.db.set(&key, &value)?;
+    Ok(())
+}
+#[tauri::command]
+fn history(s: tauri::State<State>) -> Result<serde_json::Value> {
+    let rows=s.db.read(|c|{let mut st=c.prepare("SELECT e.id,COALESCE(t.name,e.track_id),COALESCE(t.artists_display,''),e.started_at,e.played_ms,e.duration_ms,e.end_reason FROM play_event e LEFT JOIN track t ON t.id=e.track_id ORDER BY e.started_at DESC LIMIT 100")?;let rows=st.query_map([],|r|Ok(serde_json::json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"artists":r.get::<_,String>(2)?,"started_at":r.get::<_,i64>(3)?,"played_ms":r.get::<_,i64>(4)?,"duration_ms":r.get::<_,i64>(5)?,"end_reason":r.get::<_,String>(6)?})))?;rows.collect::<rusqlite::Result<Vec<_>>>()})?;
+    Ok(serde_json::json!(rows))
+}
+#[tauri::command]
+fn diagnostics(s: tauri::State<State>) -> Result<serde_json::Value> {
+    Ok(
+        serde_json::json!({"requests":s.client.scheduler.diagnostics(),"history_rows":s.db.read(|c|c.query_row("SELECT COUNT(*) FROM play_event",[],|r|r.get::<_,i64>(0)))?,"db":"WAL · schema 1 · single writer"}),
+    )
+}
+#[tauri::command]
+fn mark(name: String, value: f64, s: tauri::State<State>) -> Result<()> {
+    s.perf.mark(&name, value)?;
+    Ok(())
+}
+#[tauri::command]
+fn open_track(id: String, app: tauri::AppHandle) -> Result<()> {
+    if !valid_id(&id) {
+        return Err("Invalid track ID".into());
+    }
+    app.opener()
+        .open_url(format!("https://open.spotify.com/track/{id}"), None::<&str>)
+        .map_err(|_| "Cannot open Spotify".into())
+}
+pub fn run() {
+    let started = Instant::now();
+    let epoch = spotifolder_core::perf::epoch_ms();
+    let app=tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app,_,_|{if let Some(w)=app.get_webview_window("main"){let _=w.show();let _=w.unminimize();let _=w.set_focus();}})).plugin(tauri_plugin_opener::init()).plugin(tauri_plugin_window_state::Builder::default().build()).setup(move|app|{
+let db=Db::open(&spotifolder_core::data_dir().join("spotifolder.sqlite"))?;let queue=db.setting("queue")?.and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();let perf=Perf::new(started,epoch)?;perf.mark("db_open",started.elapsed().as_secs_f64()*1000.0)?;let auth=Auth::new();app.manage(State{client:Client{scheduler:Scheduler::new(auth.clone())},auth,db:db.clone(),queue:tokio::sync::Mutex::new(queue),recorder:Mutex::new(Recorder::new()),device:Mutex::new(None),player:Mutex::new(None),position_at:Mutex::new(Instant::now()),awaiting:Mutex::new(None),perf});let mut notices=app.state::<State>().client.scheduler.notices();let notice_handle=app.handle().clone();tauri::async_runtime::spawn(async move{while notices.changed().await.is_ok(){let seconds=*notices.borrow_and_update();let _=notice_handle.emit("rate_limited",seconds);}});let handle=app.handle().clone();tauri::async_runtime::spawn(async move{let _=db.housekeeping();loop{tokio::time::sleep(std::time::Duration::from_secs(60)).await;let s=handle.state::<State>();let _=s.recorder.lock().unwrap().idle(&s.db);let _=s.db.housekeeping();}});
+let window=tauri::WebviewWindowBuilder::new(app,"main",WebviewUrl::App("index.html".into())).title("Spotifolder").inner_size(1200.,800.).min_inner_size(820.,560.).on_navigation(|u|(u.scheme()=="http"&&u.host_str()==Some("127.0.0.1")&&u.port()==Some(1421))||(u.scheme()=="http"&&u.host_str()==Some("tauri.localhost"))||(u.scheme()=="tauri"&&u.host_str()==Some("localhost"))).on_new_window(|_,_|tauri::webview::NewWindowResponse::Deny).devtools(cfg!(debug_assertions)).build()?;
+window.with_webview(|view|{use windows_core::Interface;unsafe{if let Ok(core)=view.controller().CoreWebView2(){if let Ok(settings)=core.Settings(){let _=settings.SetAreDefaultContextMenusEnabled(false);if !cfg!(debug_assertions){let _=settings.SetAreDevToolsEnabled(false);if let Ok(s)=settings.cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3>(){let _=s.SetAreBrowserAcceleratorKeysEnabled(false);}}}}}})?;Ok(())}).invoke_handler(tauri::generate_handler![auth_status,access_token,login,cancel_login,logout,bootstrap,device_ready,load_tracks,queue_action,step,report_player_state,liked,like,setting,history,diagnostics,mark,open_track]).build(tauri::generate_context!()).expect("Spotifolder startup failed");
+    app.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            let s = app.state::<State>();
+            let _ = s.recorder.lock().unwrap().close(&s.db, "stopped");
+        }
+    });
+}

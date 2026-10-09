@@ -1,0 +1,34 @@
+{
+  "before_network_calls": 0,
+  "cached_albums": 43,
+  "cached_liked": 1720,
+  "cached_playlists": 19,
+  "cached_snapshot_ms": 8.0504,
+  "caches": {
+    "cache_hits": 9,
+    "search_entries": 1
+  },
+  "normalized_search_cache_calls": 0,
+  "playlist_tracks": 1,
+  "requests": {
+    "last_minute": {
+      "interactive": 1,
+      "playback": 0,
+      "radio": 0,
+      "sync": 4
+    },
+    "rate_limits": 0,
+    "total": 5
+  },
+  "search_group_sizes": {
+    "albums": 10,
+    "artists": 10,
+    "playlists": 7,
+    "tracks": 10
+  },
+  "synced_albums": 43,
+  "synced_liked": 1720,
+  "synced_playlists": 19,
+  "throttled_focus_calls": 0,
+  "unchanged_playlist_item_calls": 0
+}

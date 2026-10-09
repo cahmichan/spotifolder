@@ -1,0 +1,12 @@
+.env
+node_modules/
+dist/
+target/
+**/target/
+**/gen/schemas/
+spikes/results/*.json
+spikes/results/*.log
+*.local
+*.exe
+*.lnk
+*.previous-*.exe

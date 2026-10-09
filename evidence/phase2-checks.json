@@ -1,0 +1,23 @@
+{
+  "timezone": "Asia/Singapore",
+  "frontend_build": "pass",
+  "desktop_release_clippy": "pass",
+  "core_clippy": "pass",
+  "date": "2026-10-07",
+  "browser_fixture": {
+    "stale_query_matching_track_rows": 20,
+    "library_cards": 3001,
+    "rendered_collection_rows": 14,
+    "rendered_library_rows": 13,
+    "search_group_navigation": "pass",
+    "filtered_scroll_top": 0,
+    "artist_album_navigation": "pass",
+    "collection_tracks": 10001,
+    "followed_playlist_view": "pass",
+    "stale_query_result_rows": 23
+  },
+  "rust_tests_passed": 26,
+  "native_build": "pass",
+  "sdk_ready": "observed; audible playback unverified",
+  "requests_at_first_paint": 0.0
+}
