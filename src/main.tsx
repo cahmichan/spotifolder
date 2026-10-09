@@ -535,7 +535,7 @@ function App() {
             await refreshLibrary();
             cleanups.push(
               await listen<string>("media_action", e => {
-                if (!S.ready()) { S.showError("Connect the player before using media keys."); return; }
+                if (!S.ready()) { S.showError("Connect the player before using playback controls."); return; }
                 if (e.payload === "toggle") void S.guarded(player.toggle);
                 else if (e.payload === "next" || e.payload === "previous") void S.guarded(() => player.step(e.payload as "next" | "previous"));
               }),

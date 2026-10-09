@@ -32,6 +32,7 @@ struct State {
     radio_provider: tokio::sync::Mutex<spotifolder_core::lastfm::LastFm>,
     radio_job: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     media_enabled: Mutex<bool>,
+    close_to_tray: Mutex<bool>,
     windows_notice: Mutex<Option<String>>,
     undo: Mutex<Option<Queue>>,
 }
@@ -645,11 +646,74 @@ fn set_media_keys(app: &tauri::AppHandle, enabled: bool) -> Result<()> {
     *current = enabled;
     Ok(())
 }
+fn set_tray(app: &tauri::AppHandle, enabled: bool) -> Result<()> {
+    use tauri::{
+        menu::{Menu, MenuItem},
+        tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    };
+    let s = app.state::<State>();
+    let mut current = s.close_to_tray.lock().unwrap();
+    if *current == enabled {
+        return Ok(());
+    }
+    if !enabled {
+        let _ = app.remove_tray_by_id("main");
+        *current = false;
+        return Ok(());
+    }
+    let failed = |_| AppError::from("Cannot create the tray icon");
+    let menu = Menu::with_items(
+        app,
+        &[
+            &MenuItem::with_id(app, "toggle", "Play/Pause", true, None::<&str>).map_err(failed)?,
+            &MenuItem::with_id(app, "next", "Next", true, None::<&str>).map_err(failed)?,
+            &MenuItem::with_id(app, "show", "Show", true, None::<&str>).map_err(failed)?,
+            &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>).map_err(failed)?,
+        ],
+    )
+    .map_err(failed)?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("Spotifolder")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "toggle" | "next" => {
+                let _ = app.emit("media_action", event.id().as_ref());
+            }
+            "show" => show_main(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app).map_err(failed)?;
+    *current = true;
+    Ok(())
+}
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        low_memory(&w, false);
+    }
+}
 #[tauri::command]
 fn windows_preferences(s: tauri::State<State>) -> Result<serde_json::Value> {
     let startup = spotifolder_core::windows_prefs::startup_value()?;
     Ok(
-        serde_json::json!({"media_keys":*s.media_enabled.lock().unwrap(),"start_with_windows":startup.is_some(),"notice":s.windows_notice.lock().unwrap().clone()}),
+        serde_json::json!({"media_keys":*s.media_enabled.lock().unwrap(),"close_to_tray":*s.close_to_tray.lock().unwrap(),"start_with_windows":startup.is_some(),"notice":s.windows_notice.lock().unwrap().clone()}),
     )
 }
 #[tauri::command]
@@ -665,6 +729,14 @@ fn windows_preference(
             set_media_keys(&app, enabled)?;
             if let Err(error) = s.db.set("media_keys", &enabled.to_string()) {
                 let _ = set_media_keys(&app, before);
+                return Err(error.into());
+            }
+        }
+        "close_to_tray" => {
+            let before = *s.close_to_tray.lock().unwrap();
+            set_tray(&app, enabled)?;
+            if let Err(error) = s.db.set("close_to_tray", &enabled.to_string()) {
+                let _ = set_tray(&app, before);
                 return Err(error.into());
             }
         }
@@ -1414,21 +1486,26 @@ pub fn run() {
                 })
                 .build(),
         )
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(move |app| setup(app, started, epoch, offline))
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Resized(_) = event {
-                if let Some(view) = window.app_handle().get_webview_window(window.label()) {
+            let Some(view) = window.app_handle().get_webview_window(window.label()) else {
+                return;
+            };
+            match event {
+                tauri::WindowEvent::Resized(_) if view.is_visible().unwrap_or(true) => {
                     low_memory(&view, view.is_minimized().unwrap_or(false));
                 }
+                tauri::WindowEvent::CloseRequested { api, .. }
+                    if *window.state::<State>().close_to_tray.lock().unwrap() =>
+                {
+                    api.prevent_close();
+                    let _ = view.hide();
+                    low_memory(&view, true);
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1508,6 +1585,7 @@ fn setup(
     app.manage(State {
         offline,
         media_enabled: Mutex::new(false),
+        close_to_tray: Mutex::new(false),
         windows_notice: Mutex::new(None),
         undo: Mutex::new(None),
         radio: Mutex::new(radio_session(&db)?),
@@ -1530,6 +1608,11 @@ fn setup(
     });
     if !offline && db.setting("media_keys")?.as_deref() == Some("true") {
         if let Err(error) = set_media_keys(app.handle(), true) {
+            *app.state::<State>().windows_notice.lock().unwrap() = Some(error.to_string());
+        }
+    }
+    if db.setting("close_to_tray")?.as_deref() == Some("true") {
+        if let Err(error) = set_tray(app.handle(), true) {
             *app.state::<State>().windows_notice.lock().unwrap() = Some(error.to_string());
         }
     }
