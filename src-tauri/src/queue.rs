@@ -345,7 +345,7 @@ impl Queue {
             self.window_cursor = i;
             return true;
         }
-        if self.dirty {
+        if self.needs_reissue() {
             self.advance();
             self.window_cursor = i;
             return true;
@@ -360,6 +360,26 @@ impl Queue {
         }
         self.window_cursor = i;
         true
+    }
+    pub fn window_stale(&self) -> bool {
+        let Some(sent) = self
+            .window
+            .get(self.window_cursor..)
+            .filter(|w| !w.is_empty())
+        else {
+            return true;
+        };
+        let wanted: Vec<_> = self
+            .current
+            .iter()
+            .chain(&self.upcoming)
+            .take(sent.len())
+            .map(|e| e.key)
+            .collect();
+        sent.len() != wanted.len() || sent.iter().zip(&wanted).any(|(e, key)| e.key != *key)
+    }
+    pub fn needs_reissue(&self) -> bool {
+        self.dirty && self.window_stale()
     }
     pub fn needs_refill(&self) -> bool {
         self.window.len().saturating_sub(self.window_cursor + 1) <= 3
@@ -530,6 +550,21 @@ mod tests {
         q.build_window();
         assert!(!q.dirty);
         assert_eq!(q.window[1].track.id, sent[1].track.id);
+    }
+    #[test]
+    fn edits_beyond_the_window_do_not_restart_playback() {
+        let mut q = Queue::default();
+        q.replace(tracks(40));
+        q.build_window();
+        let sent = q.window.clone();
+        q.remove(q.upcoming[30].key);
+        q.append(tracks(2), false);
+        assert!(q.dirty && !q.needs_reissue());
+        assert!(q.observe(&sent[1].track.id, false));
+        assert_eq!(q.current.as_ref().unwrap().key, sent[1].key);
+        assert!(!q.needs_reissue());
+        q.remove(q.upcoming[3].key);
+        assert!(q.needs_reissue());
     }
     #[test]
     fn shuffle_restore_respects_removal_and_insert() {

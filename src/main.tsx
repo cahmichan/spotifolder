@@ -410,6 +410,10 @@ function App() {
     if (handled) e.preventDefault();
   }
   createEffect(() => {
+    const next = S.queue().upcoming[0]?.track.image;
+    if (next) new Image().src = next;
+  });
+  createEffect(() => {
     if (S.view() === "history" && isTauri())
       void S.guarded(async () => setHistory(await S.rpc<History[]>("history")));
   });

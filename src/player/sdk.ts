@@ -282,12 +282,32 @@ export async function activate() {
   await player!.activateElement();
   playAt = performance.now();
 }
+async function fade(from: number, to: number, ms = 150) {
+  for (let i = 1; i <= 6; i++) {
+    await new Promise((r) => setTimeout(r, ms / 6));
+    await player!.setVolume(from + ((to - from) * i) / 6);
+  }
+}
 export async function toggle() {
   await activate();
   if (!state || !state.track_window.current_track) {
     await rpc("queue_action", { action: "resume" });
-  } else if (paused()) await player!.resume();
-  else await player!.pause();
+  } else if (paused()) {
+    try {
+      await player!.setVolume(0);
+      await player!.resume();
+      await fade(0, volume());
+    } finally {
+      await player!.setVolume(volume());
+    }
+  } else {
+    try {
+      await fade(volume(), 0);
+      await player!.pause();
+    } finally {
+      await player!.setVolume(volume());
+    }
+  }
 }
 export async function step(direction: "next" | "previous") {
   if (!active()) throw new Error("Start playback first.");

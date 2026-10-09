@@ -99,6 +99,14 @@ async fn issue(s: &State, q: &mut Queue, position: u64, transfer: bool) -> Resul
     *q = next;
     persist(s, q)?;
     s.perf.mark("window_reissue", position as f64).ok();
+    if s.player
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|p| !p.paused && !p.ended)
+    {
+        s.perf.mark("reissue_while_playing", 1.).ok();
+    }
     Ok(())
 }
 async fn pause(s: &State) -> Result<()> {
@@ -499,7 +507,7 @@ async fn report_player_state(
     *s.player.lock().unwrap() = Some(value.clone());
     *s.position_at.lock().unwrap() = Instant::now();
     if changed {
-        if q.dirty || q.needs_refill() {
+        if q.needs_reissue() || q.needs_refill() {
             issue(&s, &mut q, value.position, false).await?;
             if value.paused {
                 pause(&s).await?;
