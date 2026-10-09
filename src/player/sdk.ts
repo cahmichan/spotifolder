@@ -58,7 +58,7 @@ let player: Player | null = null;
 let device: string | null = null;
 let state: State | null = null;
 let at = 0;
-let raf = 0;
+let tickTimer: ReturnType<typeof setTimeout> | undefined;
 let hiddenAt = 0;
 let connecting: Promise<void> | null = null;
 let loaded: Promise<void> | null = null;
@@ -66,7 +66,7 @@ let playAt: number | null = null;
 let pendingStep: "next" | "previous" | null = null;
 let waiters: ((id: string) => void)[] = [];
 function tick() {
-  raf = 0;
+  tickTimer = undefined;
   if (document.hidden || !state) return;
   setPosition(
     Math.min(
@@ -75,10 +75,10 @@ function tick() {
         (!state.paused && !state.loading ? performance.now() - at : 0),
     ),
   );
-  if (!state.paused && !state.loading) raf = requestAnimationFrame(tick);
+  if (!state.paused && !state.loading) tickTimer = setTimeout(tick, 250);
 }
 function progress() {
-  cancelAnimationFrame(raf);
+  clearTimeout(tickTimer);
   tick();
 }
 export function currentPosition() {

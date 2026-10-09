@@ -1137,4 +1137,7 @@ function App() {
     </div>
   );
 }
+document.addEventListener("visibilitychange", () =>
+  document.documentElement.classList.toggle("window-hidden", document.hidden),
+);
 render(() => <App />, document.getElementById("root")!);
