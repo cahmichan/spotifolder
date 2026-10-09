@@ -58,8 +58,13 @@ export const rpc = <T = void>(
           (m) => m.readFixture(command, args) as Promise<T>,
         )
       : Promise.reject(new Error("Open the Windows app to use Spotify."));
+let errorHook: ((e: unknown) => void) | null = null;
+export function onError(fn: (e: unknown) => void) {
+  errorHook = fn;
+}
 export function showError(e: unknown) {
   setError(errorMessage(e));
+  errorHook?.(e);
   if (status() === "Starting playback…" || status() === "Connecting to Spotify…")
     setStatus("Unable to start · see error above");
 }
