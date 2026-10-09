@@ -5,14 +5,14 @@ use super::{
 use crate::{
     db::Db,
     lastfm::{LastFm, SimilarityProvider},
-    queue::Track,
+    queue::{Queue, Track},
     spotify::{Method, Priority, Scheduler},
 };
 use rand::SeedableRng;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Seed {
     pub kind: String,
     pub id: String,
@@ -33,6 +33,7 @@ pub struct Status {
     pub prefer_liked: bool,
     pub message: Option<String>,
     pub metrics: serde_json::Value,
+    pub restored: bool,
 }
 impl Default for Status {
     fn default() -> Self {
@@ -46,6 +47,7 @@ impl Default for Status {
             prefer_liked: true,
             message: None,
             metrics: serde_json::json!({}),
+            restored: false,
         }
     }
 }
@@ -68,6 +70,7 @@ impl Session {
         self.status.state = "idle".into();
         self.retry_at = None;
         self.status.message = None;
+        self.status.restored = false;
     }
     pub fn claim(&mut self, upcoming: usize) -> Option<u64> {
         if self.status.state == "idle"
@@ -86,6 +89,122 @@ impl Session {
     pub fn accepts(&self, generation: u64) -> bool {
         self.generation == generation && self.building
     }
+}
+pub const STATION_KEY: &str = "radio_station";
+const STATION_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Station {
+    pub seed: Seed,
+    pub session: i64,
+    #[serde(default)]
+    pub steer: Vec<(String, String)>,
+    #[serde(default)]
+    pub banned: Vec<String>,
+    pub saved_at: i64,
+}
+impl Session {
+    pub fn station(&self, now: i64) -> Option<Station> {
+        let mut banned: Vec<_> = self.banned.iter().cloned().collect();
+        banned.sort();
+        Some(Station {
+            seed: self.status.seed.clone()?,
+            session: self.status.session?,
+            steer: self.steer.clone(),
+            banned,
+            saved_at: now,
+        })
+    }
+    pub fn restore(&mut self, station: Station, played: &[Track]) {
+        self.seen.clear();
+        self.recent.clear();
+        for t in station.seed.track.iter().chain(played) {
+            if self.seen.contains(&format!("id:{}", t.id)) {
+                continue;
+            }
+            let r = Resolved {
+                track: Some(t.clone()),
+                id: t.id.clone(),
+                uri: t.uri(),
+                artist_id: t.artist_id.clone(),
+                artist: t.artists.split(", ").next().unwrap_or_default().into(),
+                title: t.name.clone(),
+                album_id: t.album_id.clone().unwrap_or_default(),
+                isrc: t.isrc.clone(),
+                confidence: 1.,
+                score: 0.,
+            };
+            self.seen.extend(duplicate_keys(&r));
+            self.recent.push(r);
+        }
+        let n = self.recent.len();
+        self.recent.drain(..n.saturating_sub(20));
+        self.steer = station.steer;
+        self.banned = station.banned.into_iter().collect();
+        self.status.seed = Some(station.seed);
+        self.status.session = Some(station.session);
+        self.status.state = "ready".into();
+        self.status.restored = true;
+    }
+}
+pub fn save_station(db: &Db, session: &Session, now: i64) -> Result<(), String> {
+    match session.station(now) {
+        Some(station) => db.set(
+            STATION_KEY,
+            &serde_json::to_string(&station).map_err(|_| "Cannot save Radio station")?,
+        ),
+        None => db.unset(STATION_KEY),
+    }
+}
+pub fn resume_station(
+    db: &Db,
+    session: &mut Session,
+    queue: &Queue,
+    now: i64,
+) -> Result<bool, String> {
+    let Some(station) = db
+        .setting(STATION_KEY)?
+        .and_then(|v| serde_json::from_str::<Station>(&v).ok())
+    else {
+        return Ok(false);
+    };
+    let id = Some(station.session);
+    let queued = queue
+        .current
+        .iter()
+        .chain(&queue.upcoming)
+        .any(|e| e.radio_session_id == id);
+    if !queued || !(0..=STATION_MAX_AGE_MS).contains(&(now - station.saved_at)) {
+        db.unset(STATION_KEY)?;
+        return Ok(false);
+    }
+    let mut played: Vec<Track> = db.read(|c| {
+        let mut st = c.prepare("SELECT t.id,t.name,t.artists_display,t.primary_artist_id,t.album_id,t.album_name,t.image_url,t.duration_ms,t.isrc FROM play_event e JOIN track t ON t.id=e.track_id WHERE e.radio_session_id=? ORDER BY e.id")?;
+        let rows = st.query_map([station.session], |r| {
+            Ok(Track {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                artists: r.get(2)?,
+                artist_id: r.get(3)?,
+                album_id: r.get(4)?,
+                album: r.get(5)?,
+                image: r.get(6)?,
+                duration_ms: r.get::<_, Option<i64>>(7)?.unwrap_or(0) as u64,
+                isrc: r.get(8)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<_>>()
+    })?;
+    played.extend(
+        queue
+            .history
+            .iter()
+            .chain(&queue.current)
+            .chain(&queue.upcoming)
+            .filter(|e| e.radio_session_id == id)
+            .map(|e| e.track.clone()),
+    );
+    session.restore(station, &played);
+    Ok(true)
 }
 pub async fn seed(api: &Scheduler, kind: &str, id: &str) -> Result<Seed, String> {
     if !crate::queue::valid_id(id) || !["track", "artist"].contains(&kind) {
@@ -561,6 +680,76 @@ mod tests {
             rand::random::<u64>()
         )))
         .unwrap()
+    }
+    fn song(i: usize) -> Track {
+        Track {
+            id: format!("{i:022}"),
+            name: format!("Song{i}"),
+            artists: format!("Artist{i}, Guest"),
+            artist_id: format!("artist{i}"),
+            ..Default::default()
+        }
+    }
+    fn running(session: i64) -> (Session, Queue) {
+        let mut radio = Session::default();
+        radio.status.seed = Some(Seed {
+            kind: "track".into(),
+            id: song(0).id,
+            artist: "Artist0".into(),
+            title: Some("Song0".into()),
+            artist_id: "artist0".into(),
+            track: Some(song(0)),
+        });
+        radio.status.session = Some(session);
+        radio.status.state = "ready".into();
+        radio.steer = vec![("Artist2".into(), "Song2".into())];
+        radio.banned = ["artist9".to_string(), "id:artist9".to_string()].into();
+        let mut queue = Queue::default();
+        queue.start_radio(Some(song(0)), (1..4).map(song).collect(), session);
+        queue.advance();
+        (radio, queue)
+    }
+    #[test]
+    fn station_survives_restart() {
+        let db = fixture_db();
+        let (radio, queue) = running(4);
+        db.tracks(vec![song(7)]).unwrap();
+        db.write(|c|{c.execute("INSERT INTO radio_session VALUES(4,'track','x',0.5,0)",[])?;c.execute("INSERT INTO play_event(track_id,artist_id,started_at,played_ms,duration_ms,end_reason,source,radio_session_id) VALUES(?1,'artist7',0,100,200,'completed','radio',4)",[format!("{:022}",7)])?;Ok(())}).unwrap();
+        save_station(&db, &radio, 1_000).unwrap();
+        let mut restored = Session::default();
+        assert!(resume_station(&db, &mut restored, &queue, 1_000 + 3_600_000).unwrap());
+        assert_eq!(restored.status.session, Some(4));
+        assert_eq!(restored.status.seed, radio.status.seed);
+        assert_eq!(restored.status.state, "ready");
+        assert!(restored.status.restored);
+        assert_eq!(restored.steer, radio.steer);
+        assert_eq!(restored.banned, radio.banned);
+        for i in [0, 1, 3, 7] {
+            assert!(restored.seen.contains(&format!("id:{}", song(i).id)));
+        }
+        assert_eq!(restored.recent.len(), 5);
+        assert_eq!(restored.recent[0].artist, "Artist0");
+        assert_eq!(restored.claim(3), Some(restored.generation));
+    }
+    #[test]
+    fn station_is_dropped_when_stale_stopped_or_replaced() {
+        let db = fixture_db();
+        let (mut radio, queue) = running(4);
+        save_station(&db, &radio, 0).unwrap();
+        let mut restored = Session::default();
+        assert!(!resume_station(&db, &mut restored, &queue, 25 * 3_600_000).unwrap());
+        assert_eq!(db.setting(STATION_KEY).unwrap(), None);
+        save_station(&db, &radio, 0).unwrap();
+        let mut other = Queue::default();
+        other.replace((5..8).map(song).collect());
+        assert!(!resume_station(&db, &mut restored, &other, 1).unwrap());
+        assert_eq!(db.setting(STATION_KEY).unwrap(), None);
+        radio.status.session = None;
+        db.set(STATION_KEY, "{}").unwrap();
+        save_station(&db, &radio, 0).unwrap();
+        assert_eq!(db.setting(STATION_KEY).unwrap(), None);
+        assert!(!resume_station(&db, &mut restored, &queue, 1).unwrap());
+        assert_eq!(restored.status.state, "idle");
     }
     #[test]
     fn completed_seeds_exclude_skips_stops_and_other_sessions() {
