@@ -34,8 +34,9 @@ struct State {
     media_enabled: Mutex<bool>,
     windows_notice: Mutex<Option<String>>,
     undo: Mutex<Option<Queue>>,
-    mini: Mutex<Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>, bool)>>,
+    mini: Mutex<Option<Bounds>>,
 }
+type Bounds = (tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>, bool);
 #[derive(Clone, serde::Deserialize)]
 struct PlayerState {
     track: Track,
@@ -676,7 +677,11 @@ fn windows_preference(
     windows_preferences(s)
 }
 #[tauri::command]
-fn mini_player(enabled: bool, window: tauri::WebviewWindow, s: tauri::State<State>) -> Result<bool> {
+fn mini_player(
+    enabled: bool,
+    window: tauri::WebviewWindow,
+    s: tauri::State<State>,
+) -> Result<bool> {
     set_mini(&window, &s, enabled).map_err(|_| AppError::from("Cannot resize the window"))?;
     Ok(s.mini.lock().unwrap().is_some())
 }
@@ -1469,7 +1474,9 @@ pub fn run() {
                 return;
             };
             match event {
-                tauri::WindowEvent::Resized(_) => low_memory(&view, view.is_minimized().unwrap_or(false)),
+                tauri::WindowEvent::Resized(_) => {
+                    low_memory(&view, view.is_minimized().unwrap_or(false))
+                }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     let s = view.state::<State>();
                     if s.mini.lock().unwrap().is_some() {
