@@ -1173,6 +1173,7 @@ fn radio_set_adventurousness(
     avoid_recent: bool,
     allow_seed_artist: bool,
     prefer_liked: bool,
+    match_sound: bool,
     app: tauri::AppHandle,
     s: tauri::State<State>,
 ) -> Result<()> {
@@ -1183,11 +1184,13 @@ fn radio_set_adventurousness(
     s.db.set("radio_avoid_recent", &avoid_recent.to_string())?;
     s.db.set("radio_allow_seed_artist", &allow_seed_artist.to_string())?;
     s.db.set("radio_prefer_liked", &prefer_liked.to_string())?;
+    s.db.set("radio_match_sound", &match_sound.to_string())?;
     let mut r = s.radio.lock().unwrap();
     r.status.adventurousness = value;
     r.status.avoid_recent = avoid_recent;
     r.status.allow_seed_artist = allow_seed_artist;
     r.status.prefer_liked = prefer_liked;
+    r.status.match_sound = match_sound;
     let _ = app.emit("radio_status", &r.status);
     Ok(())
 }
@@ -1365,7 +1368,7 @@ async fn build_radio(
             .clone()
             .ok_or_else(|| AppError::from("Radio has no seed"))?
     };
-    let (a, avoid, allow, liked, mut seen, recent, session, steer, banned) = {
+    let (a, avoid, allow, liked, sound, mut seen, recent, session, steer, banned) = {
         let mut r = s.radio.lock().unwrap();
         if !r.accepts(g) {
             return Ok(());
@@ -1390,6 +1393,7 @@ async fn build_radio(
             st.avoid_recent,
             st.allow_seed_artist,
             st.prefer_liked,
+            st.match_sound,
             r.seen.clone(),
             r.recent.clone(),
             st.session,
@@ -1419,6 +1423,7 @@ async fn build_radio(
                 avoid_recent: avoid,
                 allow_seed_artist: allow,
                 prefer_liked: liked,
+                match_sound: sound,
                 seen: &seen,
                 recent: &recent,
                 session,
@@ -1537,13 +1542,17 @@ pub fn run() {
                     use tauri_plugin_global_shortcut::ShortcutState;
                     let code = format!("{:?}", shortcut.key);
                     let pressed = event.state() == ShortcutState::Pressed;
-                    if let Some(action) = spotifolder_core::windows_prefs::media_action(&code, pressed) {
+                    if let Some(action) =
+                        spotifolder_core::windows_prefs::media_action(&code, pressed)
+                    {
                         let _ = app.emit("media_action", action);
                     }
                 })
                 .build(),
         )
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_main(app)
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(move |app| setup(app, started, epoch, offline))
@@ -1714,18 +1723,21 @@ fn setup(
             save_position(&s, &q, &mut saved);
         }
     });
-    let window = tauri::WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("Spotifolder")
-        .inner_size(1200., 800.)
-        .min_inner_size(820., 560.)
-        .on_navigation(|u| {
-            (u.scheme() == "http" && u.host_str() == Some("127.0.0.1") && u.port() == Some(1421))
-                || (u.scheme() == "http" && u.host_str() == Some("tauri.localhost"))
-                || (u.scheme() == "tauri" && u.host_str() == Some("localhost"))
-        })
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-        .devtools(cfg!(debug_assertions))
-        .build()?;
+    let window =
+        tauri::WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            .title("Spotifolder")
+            .inner_size(1200., 800.)
+            .min_inner_size(820., 560.)
+            .on_navigation(|u| {
+                (u.scheme() == "http"
+                    && u.host_str() == Some("127.0.0.1")
+                    && u.port() == Some(1421))
+                    || (u.scheme() == "http" && u.host_str() == Some("tauri.localhost"))
+                    || (u.scheme() == "tauri" && u.host_str() == Some("localhost"))
+            })
+            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+            .devtools(cfg!(debug_assertions))
+            .build()?;
     window.with_webview(|view| {
         use windows_core::Interface;
         unsafe {
@@ -1739,8 +1751,8 @@ fn setup(
             if !cfg!(debug_assertions) {
                 let _ = settings.SetAreDevToolsEnabled(false);
                 if let Ok(s) = settings
-                    .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3>()
-                {
+                    .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3>(
+                ) {
                     let _ = s.SetAreBrowserAcceleratorKeysEnabled(false);
                 }
             }
@@ -1748,8 +1760,12 @@ fn setup(
     })?;
     Ok(())
 }
-fn radio_session(db: &Db) -> std::result::Result<spotifolder_core::radio::service::Session, String> {
-    let enabled = |key: &str| -> std::result::Result<bool, String> { Ok(db.setting(key)?.as_deref() != Some("false")) };
+fn radio_session(
+    db: &Db,
+) -> std::result::Result<spotifolder_core::radio::service::Session, String> {
+    let enabled = |key: &str| -> std::result::Result<bool, String> {
+        Ok(db.setting(key)?.as_deref() != Some("false"))
+    };
     Ok(spotifolder_core::radio::service::Session {
         status: spotifolder_core::radio::service::Status {
             adventurousness: db
@@ -1760,6 +1776,7 @@ fn radio_session(db: &Db) -> std::result::Result<spotifolder_core::radio::servic
             avoid_recent: enabled("radio_avoid_recent")?,
             allow_seed_artist: enabled("radio_allow_seed_artist")?,
             prefer_liked: enabled("radio_prefer_liked")?,
+            match_sound: enabled("radio_match_sound")?,
             ..Default::default()
         },
         ..Default::default()

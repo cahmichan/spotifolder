@@ -31,6 +31,7 @@ pub struct Status {
     pub avoid_recent: bool,
     pub allow_seed_artist: bool,
     pub prefer_liked: bool,
+    pub match_sound: bool,
     pub message: Option<String>,
     pub metrics: serde_json::Value,
     pub restored: bool,
@@ -45,6 +46,7 @@ impl Default for Status {
             avoid_recent: true,
             allow_seed_artist: true,
             prefer_liked: true,
+            match_sound: true,
             message: None,
             metrics: serde_json::json!({}),
             restored: false,
@@ -310,6 +312,92 @@ pub fn diverse_top(pool: Vec<Candidate>, seed: &str, track_seed: bool) -> Vec<Ca
         .take(30)
         .collect()
 }
+const SOUND_ARTISTS: usize = 20;
+pub async fn seed_fingerprint(
+    provider: &mut impl crate::lastfm::SimilarityProvider,
+    seed_artist: &str,
+    seed_title: Option<&str>,
+) -> super::sound::Fingerprint {
+    let artist = match provider.artist_tags(seed_artist).await {
+        Ok(v) => super::sound::fingerprint(&v, seed_artist),
+        Err(_) => Default::default(),
+    };
+    let Some(title) = seed_title else {
+        return artist;
+    };
+    let track = match provider.track_tags(seed_artist, title).await {
+        Ok(v) => super::sound::fingerprint(&v, seed_artist),
+        Err(_) => Default::default(),
+    };
+    if track.len() >= 3 {
+        super::sound::blend(&track, &artist, 0.6)
+    } else {
+        artist
+    }
+}
+pub async fn sound_filter(
+    provider: &mut impl crate::lastfm::SimilarityProvider,
+    seed_artist: &str,
+    seed_title: Option<&str>,
+    pool: Vec<Candidate>,
+    groups: &[&HashSet<String>],
+    a: f64,
+) -> (Vec<Candidate>, HashMap<String, Option<f64>>) {
+    let target = seed_fingerprint(provider, seed_artist, seed_title).await;
+    let mut matches = HashMap::<String, Option<f64>>::new();
+    if target.is_empty() {
+        return (pool, matches);
+    }
+    let seed_key = normalize(seed_artist);
+    matches.insert(seed_key.clone(), Some(1.));
+    let budget = SOUND_ARTISTS / groups.len().max(1);
+    let mut wanted: Vec<String> = vec![];
+    let all = [None];
+    let filters: Vec<Option<&HashSet<String>>> = if groups.is_empty() {
+        all.to_vec()
+    } else {
+        groups.iter().map(|g| Some(*g)).collect()
+    };
+    for filter in filters {
+        let mut taken = 0;
+        for c in &pool {
+            let key = normalize(&c.artist);
+            if taken >= budget {
+                break;
+            }
+            if filter.is_some_and(|g| !g.contains(&format!("{}|{}", key, normalize(&c.title)))) {
+                continue;
+            }
+            if key == seed_key || wanted.iter().any(|w| normalize(w) == key) {
+                continue;
+            }
+            wanted.push(c.artist.clone());
+            taken += 1;
+        }
+    }
+    for artist in wanted {
+        let m = match provider.artist_tags(&artist).await {
+            Ok(v) => super::sound::similarity(&target, &super::sound::fingerprint(&v, &artist)),
+            Err(_) => None,
+        };
+        matches.insert(normalize(&artist), m);
+    }
+    let mut out: Vec<_> = pool
+        .into_iter()
+        .filter_map(|mut c| {
+            let m = matches.get(&normalize(&c.artist)).copied().flatten();
+            c.score = super::sound::adjust(c.score, m, a)?;
+            Some(c)
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then(a.artist.cmp(&b.artist))
+            .then(a.title.cmp(&b.title))
+    });
+    (out, matches)
+}
 #[derive(Clone, Copy)]
 pub struct BuildInput<'a> {
     pub seed: &'a Seed,
@@ -317,6 +405,7 @@ pub struct BuildInput<'a> {
     pub avoid_recent: bool,
     pub allow_seed_artist: bool,
     pub prefer_liked: bool,
+    pub match_sound: bool,
     pub seen: &'a HashSet<String>,
     pub recent: &'a [Resolved],
     pub session: Option<i64>,
@@ -363,6 +452,7 @@ async fn build_once(
         avoid_recent,
         allow_seed_artist,
         prefer_liked,
+        match_sound,
         seen,
         recent,
         session,
@@ -489,6 +579,25 @@ async fn build_once(
             .then(a.artist.cmp(&b.artist))
             .then(a.title.cmp(&b.title))
     });
+    let sound = if match_sound {
+        let (adjusted, matches) = sound_filter(
+            provider,
+            &seed.artist,
+            seed.title.as_deref(),
+            pool,
+            &if anchor.is_empty() {
+                vec![]
+            } else {
+                vec![&anchor, &evolved]
+            },
+            a,
+        )
+        .await;
+        pool = adjusted;
+        Some(matches)
+    } else {
+        None
+    };
     let pool = if completed.is_empty() {
         diverse_top(pool, &seed.artist, seed.title.is_some())
     } else {
@@ -664,7 +773,15 @@ async fn build_once(
             "Not enough data for this seed. Try another seed or play the artist's albums.".into(),
         );
     }
-    let metrics = serde_json::json!({"attempted":attempted,"exact_resolved":exact,"exact_ratio":exact as f64/attempted.max(1) as f64,"size":output.len(),"spotify_calls":api.lane_calls(Priority::Radio)-calls,"lastfm_calls":provider.network_calls-lf,"similarity_cache_hits":provider.cache_hits-hits,"similarity_cache_hit_rate":(provider.cache_hits-hits) as f64/((provider.cache_hits-hits)+(provider.network_calls-lf)).max(1) as f64,"resolution_cache_hits":provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed)-rh,"resolution_cache_reads":provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed)-rr,"resolution_cache_hit_rate":(provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed)-rh) as f64/(provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed)-rr).max(1) as f64,"elapsed_ms":started.elapsed().as_millis(),"completed_seeds":completed.len(),"local_resolved":local_resolved});
+    let sound_mean = sound.as_ref().map(|m| {
+        let known: Vec<f64> = output
+            .iter()
+            .filter_map(|t| m.get(&normalize(&t.artist)).copied().flatten())
+            .collect();
+        known.iter().sum::<f64>() / known.len().max(1) as f64
+    });
+    let mut metrics = serde_json::json!({"attempted":attempted,"exact_resolved":exact,"exact_ratio":exact as f64/attempted.max(1) as f64,"size":output.len(),"spotify_calls":api.lane_calls(Priority::Radio)-calls,"lastfm_calls":provider.network_calls-lf,"similarity_cache_hits":provider.cache_hits-hits,"similarity_cache_hit_rate":(provider.cache_hits-hits) as f64/((provider.cache_hits-hits)+(provider.network_calls-lf)).max(1) as f64,"resolution_cache_hits":provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed)-rh,"resolution_cache_reads":provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed)-rr,"resolution_cache_hit_rate":(provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed)-rh) as f64/(provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed)-rr).max(1) as f64,"elapsed_ms":started.elapsed().as_millis(),"completed_seeds":completed.len(),"local_resolved":local_resolved});
+    metrics["sound_match_mean"] = serde_json::json!(sound_mean);
     Ok(Batch {
         tracks: output.iter().filter_map(|t| t.track.clone()).collect(),
         resolved: output,
@@ -878,6 +995,7 @@ mod tests {
                 avoid_recent: true,
                 allow_seed_artist: false,
                 prefer_liked: true,
+                match_sound: false,
                 seen: &seen,
                 recent: &recent,
                 session: None,
@@ -904,6 +1022,7 @@ mod tests {
                 avoid_recent: true,
                 allow_seed_artist: false,
                 prefer_liked: true,
+                match_sound: false,
                 seen: &seen,
                 recent: &recent,
                 session: Some(1),
@@ -937,6 +1056,7 @@ mod tests {
                 avoid_recent: true,
                 allow_seed_artist: false,
                 prefer_liked: true,
+                match_sound: false,
                 seen: &HashSet::new(),
                 recent: &[],
                 session: Some(1),
@@ -971,6 +1091,7 @@ mod tests {
                 avoid_recent: true,
                 allow_seed_artist: false,
                 prefer_liked: true,
+                match_sound: false,
                 seen: &seen,
                 recent: &recent,
                 session: None,
@@ -981,6 +1102,70 @@ mod tests {
         .await
         .is_err());
         assert_eq!(serde_json::to_string(&q).unwrap(), before);
+    }
+    struct Tagged;
+    impl crate::lastfm::SimilarityProvider for Tagged {
+        async fn similar_tracks(&mut self, _: &str, _: &str) -> Result<serde_json::Value, String> {
+            Ok(serde_json::Value::Null)
+        }
+        async fn similar_artists(&mut self, _: &str) -> Result<serde_json::Value, String> {
+            Ok(serde_json::Value::Null)
+        }
+        async fn top_tracks(&mut self, _: &str) -> Result<serde_json::Value, String> {
+            Ok(serde_json::Value::Null)
+        }
+        async fn artist_tags(&mut self, artist: &str) -> Result<serde_json::Value, String> {
+            let tags = match artist {
+                "Deftones" => vec![
+                    ("alternative metal", 100),
+                    ("shoegaze", 50),
+                    ("nu metal", 70),
+                ],
+                "Hum" => vec![
+                    ("shoegaze", 100),
+                    ("alternative metal", 40),
+                    ("space rock", 60),
+                ],
+                "Popstar" => vec![("pop", 100), ("dance", 80)],
+                _ => return Err("Last.fm API error 6".into()),
+            };
+            Ok(
+                serde_json::json!({"toptags":{"tag":tags.iter().map(|(n,c)|serde_json::json!({"name":n,"count":c})).collect::<Vec<_>>()}}),
+            )
+        }
+    }
+    fn candidate(artist: &str, score: f64) -> Candidate {
+        Candidate {
+            artist: artist.into(),
+            title: format!("{artist} song"),
+            similarity: score,
+            listeners: 0.,
+            score,
+        }
+    }
+    #[tokio::test]
+    async fn sound_filter_drops_genre_jumps_and_ranks_matches_first() {
+        let pool = vec![
+            candidate("Popstar", 0.9),
+            candidate("Unknown", 0.6),
+            candidate("Hum", 0.55),
+        ];
+        let (out, matches) = sound_filter(&mut Tagged, "Deftones", None, pool, &[], 0.25).await;
+        let names: Vec<_> = out.iter().map(|c| c.artist.as_str()).collect();
+        assert_eq!(names, ["Hum", "Unknown"]);
+        assert!(matches["hum"].unwrap() > 0.3);
+        assert_eq!(matches["popstar"], Some(0.));
+        assert_eq!(matches["unknown"], None);
+        let (wide, _) = sound_filter(
+            &mut Tagged,
+            "Deftones",
+            None,
+            vec![candidate("Popstar", 0.9)],
+            &[],
+            1.,
+        )
+        .await;
+        assert_eq!(wide.len(), 1);
     }
     #[test]
     fn bans_match_by_name_or_id() {

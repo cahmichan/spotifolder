@@ -16,6 +16,8 @@ async fn main() {
 }
 async fn run() -> Result<(), String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let match_sound = !args.iter().any(|a| a == "--no-sound");
+    args.retain(|a| a != "--no-sound");
     let cache = if args.first().map(String::as_str) == Some("--cache") {
         let path = args.get(1).ok_or("Supply a cache path")?.clone();
         args.drain(..2);
@@ -67,7 +69,7 @@ async fn run() -> Result<(), String> {
         return Ok(());
     }
     if args.len() < 2 {
-        println!("Usage: radio_cli <artist> <track or -> [adventurousness 0..1] [random-seed]\nUse --check-lastfm to verify Last.fm without Spotify login.\nSign in through the playback spike first. Use - for artist radio.");
+        println!("Usage: radio_cli <artist> <track or -> [adventurousness 0..1] [random-seed]\nAdd --no-sound to skip sound matching (for A/B).\nUse --check-lastfm to verify Last.fm without Spotify login.\nSign in through the playback spike first. Use - for artist radio.");
         return Ok(());
     }
     let a: f64 = args
@@ -102,6 +104,13 @@ async fn run() -> Result<(), String> {
     };
     let mut candidates = radio::generate(&mut provider, &args[0], title, a, &mut rng).await?;
     radio::score(&mut candidates, a);
+    let mut sound = std::collections::HashMap::new();
+    if match_sound {
+        let (adjusted, matches) =
+            radio::service::sound_filter(&mut provider, &args[0], title, candidates, &[], a).await;
+        candidates = adjusted;
+        sound = matches;
+    }
     candidates = radio::service::diverse_top(candidates, &args[0], title.is_some());
     let attempted = candidates.len();
     let mut resolved = vec![];
@@ -121,9 +130,14 @@ async fn run() -> Result<(), String> {
     let exact = resolved.iter().filter(|t| t.confidence == 1.).count();
     let output = radio::station(resolved, a, &args[0], title.is_some(), &mut rng);
     for (i, t) in output.iter().enumerate() {
-        println!("{:2}. {} — {}  {}", i + 1, t.artist, t.title, t.uri);
+        let m = sound
+            .get(&radio::normalize::normalize(&t.artist))
+            .copied()
+            .flatten()
+            .map_or("  -".into(), |m| format!("{m:.2}"));
+        println!("{:2}. [{m}] {} — {}  {}", i + 1, t.artist, t.title, t.uri);
     }
-    let report = json!({"seed":{"artist":args[0],"track":title},"adventurousness":a,"random_seed":random_seed,"attempted":attempted,"exact_resolved":exact,"exact_ratio":exact as f64/attempted.max(1) as f64,"station_size":output.len(),"spotify_calls":spotify.calls(),"lastfm_calls":provider.network_calls,"lastfm_cache_hits":provider.cache_hits,"elapsed_ms":started.elapsed().as_millis(),"tracks":output,"unresolved":unresolved,"listening_rating":null,"resolution_cache_hits":provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed),"resolution_cache_reads":provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed),"offline_signals":{"known":0,"unheard":1}});
+    let report = json!({"seed":{"artist":args[0],"track":title},"adventurousness":a,"random_seed":random_seed,"attempted":attempted,"exact_resolved":exact,"exact_ratio":exact as f64/attempted.max(1) as f64,"station_size":output.len(),"spotify_calls":spotify.calls(),"lastfm_calls":provider.network_calls,"lastfm_cache_hits":provider.cache_hits,"elapsed_ms":started.elapsed().as_millis(),"tracks":output,"unresolved":unresolved,"listening_rating":null,"resolution_cache_hits":provider.resolution_hits.load(std::sync::atomic::Ordering::Relaxed),"resolution_cache_reads":provider.resolution_reads.load(std::sync::atomic::Ordering::Relaxed),"offline_signals":{"known":0,"unheard":1},"match_sound":match_sound});
     let folder = spotifolder_core::data_dir().join("radio-results");
     std::fs::create_dir_all(&folder).map_err(|_| "Cannot create result folder")?;
     let path = folder.join(format!(

@@ -37,6 +37,7 @@ async fn run() -> Result<(), String> {
                 avoid_recent: true,
                 allow_seed_artist: true,
                 prefer_liked: true,
+                match_sound: true,
                 seen: &empty,
                 recent: &[],
                 session: None,

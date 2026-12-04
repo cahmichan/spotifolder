@@ -21,6 +21,12 @@ pub trait SimilarityProvider {
     async fn similar_tracks(&mut self, artist: &str, title: &str) -> Result<Value, String>;
     async fn similar_artists(&mut self, artist: &str) -> Result<Value, String>;
     async fn top_tracks(&mut self, artist: &str) -> Result<Value, String>;
+    async fn artist_tags(&mut self, _artist: &str) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+    async fn track_tags(&mut self, _artist: &str, _title: &str) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
 }
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -197,6 +203,12 @@ impl SimilarityProvider for LastFm {
     }
     async fn top_tracks(&mut self, a: &str) -> Result<Value, String> {
         self.call("artist.getTopTracks", a, None, "20").await
+    }
+    async fn artist_tags(&mut self, a: &str) -> Result<Value, String> {
+        self.call("artist.getTopTags", a, None, "25").await
+    }
+    async fn track_tags(&mut self, a: &str, t: &str) -> Result<Value, String> {
+        self.call("track.getTopTags", a, Some(t), "25").await
     }
 }
 
